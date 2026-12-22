@@ -1,0 +1,2527 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SBSCH Patient Database</title>
+
+<!-- Supabase client -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<!-- Google Identity Services (sign-in + Drive authorization) -->
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<!-- PDF generation (discharge summary, patient ID card) -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<!-- Excel export (research data export) -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+<style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+        background: linear-gradient(135deg, #e3f2fd 0%, #bbdefb 100%);
+        min-height: 100vh;
+        padding: 20px;
+    }
+
+    .container { max-width: 1200px; margin: 0 auto; }
+
+    .card {
+        background: white;
+        border-radius: 12px;
+        box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        padding: 30px;
+        margin-bottom: 20px;
+    }
+
+    .header { text-align: center; margin-bottom: 30px; }
+    .header h1 { color: #1565c0; font-size: 28px; margin-bottom: 8px; }
+    .header p { color: #666; font-size: 16px; }
+
+    .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 12px 24px;
+        border: none;
+        border-radius: 8px;
+        font-size: 16px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.3s;
+    }
+
+    .btn-primary { background: #1976d2; color: white; }
+    .btn-primary:hover { background: #1565c0; transform: translateY(-2px); box-shadow: 0 4px 12px rgba(25, 118, 210, 0.4); }
+    .btn-success { background: #43a047; color: white; }
+    .btn-success:hover { background: #388e3c; }
+    .btn-secondary { background: #e0e0e0; color: #333; }
+    .btn-secondary:hover { background: #d0d0d0; }
+    .btn-danger { background: #e53935; color: white; }
+    .btn-purple { background: #7b1fa2; color: white; }
+    .btn-orange { background: #f57c00; color: white; }
+    .btn-info { background: #0288d1; color: white; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none !important; }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; margin-bottom: 20px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 20px; margin-bottom: 20px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; }
+
+    .form-group { margin-bottom: 20px; position: relative; }
+    .form-group label { display: block; font-weight: 600; color: #333; margin-bottom: 8px; font-size: 14px; }
+    .form-control { width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 6px; font-size: 16px; }
+    .form-control:focus { outline: none; border-color: #1976d2; box-shadow: 0 0 0 3px rgba(25, 118, 210, 0.1); }
+    textarea.form-control { min-height: 80px; resize: vertical; }
+
+    .info-card { background: #f5f5f5; padding: 12px; border-radius: 6px; }
+    .info-card p:first-child { font-size: 12px; color: #666; margin-bottom: 4px; }
+    .info-card p:last-child { font-weight: 600; color: #333; }
+
+    .diagnosis-item { background: #e3f2fd; padding: 15px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+
+    .icd-search-results { position: absolute; width: 100%; background: white; border: 1px solid #ddd; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.15); max-height: 300px; overflow-y: auto; z-index: 1000; margin-top: 4px; }
+    .icd-item { padding: 12px; border-bottom: 1px solid #eee; cursor: pointer; }
+    .icd-item:hover { background: #e3f2fd; }
+    .icd-item:last-child { border-bottom: none; }
+
+    .patient-list-item { background: #f5f5f5; padding: 15px; border-radius: 8px; margin-bottom: 10px; cursor: pointer; transition: all 0.3s; display: flex; justify-content: space-between; align-items: center; }
+    .patient-list-item:hover { background: #e3f2fd; transform: translateX(5px); }
+
+    .badge { display: inline-block; padding: 4px 12px; border-radius: 12px; font-size: 12px; font-weight: 600; }
+    .badge-blue { background: #bbdefb; color: #1565c0; }
+    .badge-green { background: #c8e6c9; color: #2e7d32; }
+    .badge-orange { background: #ffe0b2; color: #ef6c00; }
+
+    .modal { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.8); z-index: 9999; align-items: center; justify-content: center; padding: 20px; }
+    .modal.active { display: flex; }
+    .modal-content { background: white; border-radius: 12px; padding: 30px; max-width: 600px; width: 100%; max-height: 90vh; overflow-y: auto; }
+
+    .loading { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.7); z-index: 9999; align-items: center; justify-content: center; flex-direction: column; gap: 15px; }
+    .loading.active { display: flex; }
+    .spinner { border: 4px solid #f3f3f3; border-top: 4px solid #1976d2; border-radius: 50%; width: 50px; height: 50px; animation: spin 1s linear infinite; }
+    @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    .loading p { color: white; font-weight: 600; }
+
+    .hidden { display: none !important; }
+    .flex-between { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 10px; }
+    .btn-group { display: flex; gap: 10px; flex-wrap: wrap; }
+
+    .alert { padding: 15px; border-radius: 8px; margin-bottom: 20px; }
+    .alert-info { background: #e3f2fd; color: #1565c0; border: 1px solid #90caf9; }
+    .alert-error { background: #ffebee; color: #c62828; border: 1px solid #ef9a9a; }
+    .alert-success { background: #e8f5e9; color: #2e7d32; border: 1px solid #a5d6a7; }
+
+    .doc-item { background: #f5f5f5; padding: 15px; border-radius: 8px; margin-bottom: 10px; border: 1px solid #e0e0e0; display: flex; justify-content: space-between; align-items: center; }
+    .doc-item a { color: #1976d2; font-weight: 600; text-decoration: none; }
+
+    .section-divider { border-top: 2px solid #e0e0e0; margin: 30px 0; padding-top: 20px; }
+
+    .diagnosis-box { background: #f9f9f9; border: 2px solid #ddd; border-radius: 8px; padding: 20px; margin-bottom: 20px; }
+    .diagnosis-input-group { display: flex; gap: 10px; margin-bottom: 15px; align-items: flex-end; flex-wrap: wrap; }
+    .diagnosis-input-group > div { flex: 1; min-width: 200px; }
+
+    .encounter-tabs { display: flex; border-bottom: 1px solid #ddd; margin-bottom: 20px; flex-wrap: wrap; }
+    .encounter-tab { padding: 10px 20px; cursor: pointer; border-bottom: 3px solid transparent; white-space: nowrap; }
+    .encounter-tab.active { border-bottom: 3px solid #1976d2; font-weight: bold; color: #1565c0; }
+
+    /* --- New for this module --- */
+    .signin-screen { display: flex; align-items: center; justify-content: center; min-height: 80vh; }
+    .signin-box { background: white; border-radius: 16px; padding: 50px 40px; text-align: center; max-width: 400px; box-shadow: 0 10px 30px rgba(0,0,0,0.15); }
+    .topbar { display: flex; justify-content: space-between; align-items: center; background: white; border-radius: 12px; padding: 12px 20px; margin-bottom: 20px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); }
+    .user-chip { display: flex; align-items: center; gap: 10px; font-size: 14px; color: #333; }
+    .user-chip img { width: 28px; height: 28px; border-radius: 50%; }
+    .photo-capture-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 10px 0; }
+    .photo-thumb { width: 60px; height: 60px; object-fit: cover; border-radius: 8px; border: 2px solid #ddd; }
+    .upload-status { font-size: 13px; color: #666; }
+    .rte-toolbar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; align-items: center; }
+    .rte-toolbar button { border: 1px solid #ccc; background: white; border-radius: 4px; padding: 6px 10px; cursor: pointer; font-size: 14px; }
+    .rte-toolbar button.active { background: #1976d2; color: white; }
+    .rte-toolbar select { padding: 5px; border-radius: 4px; border: 1px solid #ccc; }
+    .rte-editable { min-height: 120px; border: 1px solid #ddd; border-radius: 6px; padding: 12px; font-size: 15px; overflow-y: auto; }
+    .rte-editable:focus { outline: none; border-color: #1976d2; }
+    .med-row { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr 1fr auto; gap: 8px; margin-bottom: 8px; align-items: center; }
+    .med-row input { padding: 8px; border: 1px solid #ddd; border-radius: 6px; font-size: 14px; }
+    .encounter-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+    .encounter-actions button { padding: 6px 12px; font-size: 13px; }
+    .intervention-block { margin-bottom: 15px; padding-bottom: 5px; }
+    .intervention-block-sep { border: none; border-top: 2px dashed #1976d2; margin: 20px 0; }
+    @media (max-width: 768px) {
+        .med-row { grid-template-columns: 1fr 1fr; }
+        .encounter-tabs { flex-direction: column; }
+        .diagnosis-input-group { flex-direction: column; align-items: stretch; }
+    }
+</style>
+</head>
+<body>
+
+<!-- ============ CONFIG ============ -->
+<script>
+    const SUPABASE_URL = "https://xtbskfmnbtiuzvaezdtf.supabase.co";
+    const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh0YnNrZm1uYnRpdXp2YWV6ZHRmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU1OTk1MDksImV4cCI6MjEwMTE3NTUwOX0.99Qkj0CuygDhaHDZRCjiFk75odN7G97uSWCDef9Hl2M";
+    const GOOGLE_CLIENT_ID = "51019799508-s93vjepd9pdpgnqdivsmcom6uuq70anb.apps.googleusercontent.com";
+    const DRIVE_FOLDER_NAME = "SBSCH Patient Documents";
+    const ICD10_FULL_PATH = "./icd10_full.json";
+    const LOGO_PATH = "./logo.png";
+    const SIGNATURE_PATH = "./signature.png";
+    const HOSPITAL_NAME = "Sirimavo Bandaranaike Specialised Children's Hospital - Kandy";
+    const PROVIDER_NAME = "Dr. Mathula Hettiarachchi";
+    const PROVIDER_CREDENTIALS = "MBBS MD MRCS (Eng)";
+    const PROVIDER_SPECIALTY = "Consultant Paediatric Surgeon";
+    const PROVIDER_LICENSE = "SLMC 19629  |  GMC 7206553";
+
+function expandLocationName(location) {
+    if (location === 'SBSCH') return "Sirimavo Bandaranaike Specialised Children's Hospital - Peradeniya";
+    return location;
+}
+</script>
+
+<div class="container">
+
+    <!-- ============ SIGN-IN SCREEN ============ -->
+    <div id="signinScreen" class="signin-screen">
+        <div class="signin-box">
+            <h1 style="color:#1565c0; margin-bottom:6px;">SBSCH Patient Database</h1>
+            <p style="color:#666; margin-bottom:30px;">Dr Mathula Hettiarachchi &amp; Team<br>Consultant Paediatric Surgery</p>
+            <button id="googleSignInBtn" class="btn btn-primary" style="width:100%; justify-content:center;">
+                Sign in with Google
+            </button>
+            <p id="signinError" class="alert alert-error hidden" style="margin-top:20px; text-align:left;"></p>
+            <p style="color:#999; font-size:12px; margin-top:20px;">Access is limited to approved hospital staff.</p>
+        </div>
+    </div>
+
+    <!-- ============ MAIN APP (hidden until signed in) ============ -->
+    <div id="appScreen" class="hidden">
+
+        <div class="topbar">
+            <div class="user-chip">
+                <img id="userAvatar" src="" alt="">
+                <span id="userName"></span>
+            </div>
+            <div class="btn-group">
+                <button id="driveBtn" class="btn btn-secondary" onclick="connectDrive()" title="Needed only for uploading photos/PDFs">🔗 Connect Google Drive</button>
+                <button id="manageUsersBtn" class="btn btn-purple hidden" onclick="openManageUsers()">👥 Manage Users</button>
+                <button class="btn btn-secondary" onclick="signOut()">Sign out</button>
+            </div>
+        </div>
+        <div id="testBanner" class="alert alert-info hidden" style="text-align:center; font-weight:600;">
+            🧪 TEST VERSION — uses the real patient database. Please use the normal link for routine work.
+        </div>
+
+        <div class="header">
+            <h1>Sirimavo Bandaranaike Specialised Children's Hospital</h1>
+            <p>Patient Database Management System</p>
+        </div>
+
+        <!-- HOME VIEW -->
+        <div id="homeView">
+            <div class="grid-2">
+                <div class="card" style="cursor:pointer; text-align:center;" onclick="openNewPatientModal()">
+                    <div style="font-size:36px;">➕</div>
+                    <h3>New Patient</h3>
+                    <p style="color:#666;">Register a new patient</p>
+                </div>
+                <div class="card" style="cursor:pointer; text-align:center;" onclick="openSearchModal()">
+                    <div style="font-size:36px;">🔍</div>
+                    <h3>Search Patients</h3>
+                    <p style="color:#666;">By name, ID, contact, or diagnosis</p>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="flex-between"><h3>Recent Patients</h3></div>
+                <div id="recentPatientsList">Loading…</div>
+            </div>
+        </div>
+
+        <!-- PATIENT DETAIL VIEW -->
+        <div id="patientDetailView" class="hidden">
+            <div class="card">
+                <div class="flex-between">
+                    <h2 id="detailPatientName"></h2>
+                    <div class="btn-group">
+                        <button class="btn btn-success" onclick="openNewEncounterModal()">➕ New Encounter</button>
+                        <button class="btn btn-orange" onclick="openEditPatientModal()">✏️ Edit Patient Details</button>
+                        <button class="btn btn-purple" onclick="generateIdCardPDF()">🪪 ID Card</button>
+                        <button class="btn btn-danger" onclick="deleteCurrentPatient()">🗑️ Delete Patient</button>
+                        <button class="btn btn-secondary" onclick="backToHome()">← Back</button>
+                    </div>
+                </div>
+                <div id="detailPatientId" style="color:#666; margin-bottom:20px;"></div>
+
+                <div class="grid-4" id="detailDemographics"></div>
+
+                <div class="section-divider">
+                    <h3 style="margin-bottom:15px;">Encounters</h3>
+                    <div id="detailEncounters"></div>
+                </div>
+
+                <div class="section-divider">
+                    <h3 style="margin-bottom:15px;">All Documents</h3>
+                    <div id="detailDocuments"></div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+</div>
+
+<!-- ============ NEW PATIENT MODAL ============ -->
+<div id="newPatientModal" class="modal">
+    <div class="modal-content">
+        <h2 style="margin-bottom:20px;">New Patient Registration</h2>
+        <div class="info-card" style="margin-bottom:20px;">
+            <p>Patient ID</p>
+            <p id="newPatientCode"></p>
+        </div>
+
+        <div class="form-group"><label>Date of Registration</label><input type="date" class="form-control" id="np_regdate"></div>
+
+        <div class="grid-2">
+            <div class="form-group"><label>Full Name</label><input class="form-control" id="np_name"></div>
+            <div class="form-group"><label>Date of Birth</label><input type="date" class="form-control" id="np_dob"></div>
+            <div class="form-group">
+                <label>Sex</label>
+                <select class="form-control" id="np_sex"><option value="">Select</option><option>Male</option><option>Female</option></select>
+            </div>
+            <div class="form-group"><label>Contact Number</label><input class="form-control" id="np_contact"></div>
+            <div class="form-group"><label>Address</label><input class="form-control" id="np_address"></div>
+            <div class="form-group"><label>Birth Weight (kg)</label><input type="number" step="0.01" class="form-control" id="np_birthweight"></div>
+            <div class="form-group"><label>Gestation (weeks)</label><input type="number" class="form-control" id="np_gestation"></div>
+        </div>
+
+        <div class="section-divider">
+            <h3 style="margin-bottom:10px;">Visit / Admission Details</h3>
+            <div class="grid-2">
+                <div class="form-group">
+                    <label>Location</label>
+                    <select class="form-control" id="np_location"><option>SBSCH</option><option>Asiri Hospital</option><option>Suwa Sewana Hospital</option></select>
+                </div>
+                <div class="form-group">
+                    <label>Patient Type</label>
+                    <select class="form-control" id="np_patienttype"><option>Outpatient</option><option>Inpatient</option></select>
+                </div>
+                <div class="form-group"><label>Visit / Admission Number</label><input type="text" class="form-control" id="np_visitnum"></div>
+                <div class="form-group"><label>Ward</label><input class="form-control" id="np_ward"></div>
+                <div class="form-group">
+                    <label>Admission Type</label>
+                    <select class="form-control" id="np_admtype"><option value="">Select</option><option>Requested</option><option>Urgent</option><option>Acute</option><option>Neonatal</option></select>
+                </div>
+                <div class="form-group"><label>Date of Admission/Visit</label><input type="date" class="form-control" id="np_visitdate"></div>
+                <div class="form-group"><label>Date of Discharge</label><input type="date" class="form-control" id="np_dischargedate"></div>
+                <div class="form-group"><label>Current Weight (kg)</label><input type="number" step="0.01" class="form-control" id="np_weight"></div>
+            </div>
+            <div class="form-group"><label>Reason for Admission/Visit</label><input class="form-control" id="np_reason" placeholder="e.g. Admitted for inguinal hernia repair"></div>
+        </div>
+
+        <div class="diagnosis-box">
+            <h3 style="margin-bottom:10px;">Diagnoses (up to 10)</h3>
+            <div class="form-group">
+                <label>Search ICD-10 Code</label>
+                <input class="form-control" id="np_icdsearch" oninput="renderIcdResults('np')" placeholder="Type to search (full ICD-10 index)…">
+                <div id="np_icdresults" class="icd-search-results hidden"></div>
+            </div>
+            <div class="diagnosis-input-group">
+                <div class="form-group" style="margin-bottom:0;">
+                    <label>Or enter free text diagnosis</label>
+                    <input class="form-control" id="np_freetext" list="freeTextDiagnosisList">
+                </div>
+                <button class="btn btn-primary" onclick="addFreeTextDiagnosis('np')">Add</button>
+            </div>
+            <div id="np_diagnosisList"></div>
+            <p style="color:#666; font-size:13px;"><span id="np_diagCount">0</span> / 10 diagnoses added</p>
+        </div>
+
+        <div class="diagnosis-box">
+            <div class="flex-between" style="margin-bottom:0;">
+                <h3>Surgical Intervention(s)</h3>
+                <button type="button" class="btn btn-secondary" style="padding:6px 12px; font-size:13px;" onclick="addSurgicalBlock('np')">➕ Add Another Intervention</button>
+            </div>
+            <div id="np_surgical_container"></div>
+        </div>
+
+        <div class="diagnosis-box">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+    <h3 style="margin:0;">Consultation Notes</h3>
+    <button type="button" class="btn btn-secondary" style="padding:6px 12px; font-size:13px;" onclick="insertDateStamp('np_consultnotes', false)">📅 Insert Date</button>
+</div>
+            <textarea class="form-control" id="np_consultnotes" placeholder="Clinical notes from the consultation…"></textarea>
+        </div>
+
+        <div class="diagnosis-box">
+            <h3 style="margin-bottom:10px;">Investigations</h3>
+            <div class="form-group"><label>Haematological / Biochemical</label><textarea class="form-control" id="np_inv_haem" placeholder="e.g. FBC, U&E, CRP results…"></textarea></div>
+            <div class="form-group"><label>Imaging</label><textarea class="form-control" id="np_inv_imaging" placeholder="e.g. USS KUB, X-ray, CT findings…"></textarea></div>
+            <div class="form-group"><label>Pathological</label><textarea class="form-control" id="np_inv_path" placeholder="e.g. histopathology report…"></textarea></div>
+        </div>
+
+        <div class="diagnosis-box">
+            <h3 style="margin-bottom:10px;">Medications</h3>
+            <div class="med-row" style="font-weight:600; font-size:13px; color:#666;">
+                <span>Drug</span><span>Dose</span><span>Frequency</span><span>Duration</span><span>Route</span><span></span>
+            </div>
+            <div id="np_medRows"></div>
+            <button class="btn btn-secondary" style="margin-top:6px;" onclick="addMedRow('np')">➕ Add Medication</button>
+            <datalist id="genericDrugList"></datalist>
+            <datalist id="freeTextDiagnosisList"></datalist>
+        </div>
+
+        <div class="diagnosis-box">
+            <h3 style="margin-bottom:10px;">Follow-up</h3>
+            <div class="grid-2">
+                <div class="form-group"><label>Follow-up Date</label><input type="date" class="form-control" id="np_followupdate"></div>
+                <div class="form-group"><label>Follow-up Instructions</label><input class="form-control" id="np_followupinstr"></div>
+            </div>
+        </div>
+
+        <div class="diagnosis-box">
+            <h3 style="margin-bottom:10px;">📷 Capture Documents (optional)</h3>
+            <p style="color:#666; font-size:13px; margin-bottom:10px;">Photos and PDFs upload straight to Google Drive — nothing stays on this device.</p>
+            <select class="form-control" id="np_doctype" style="margin-bottom:10px;">
+                <option value="">Select document type…</option>
+                <option>Demographic Details</option><option>Progress Report</option><option>Surgical Intervention</option><option>Imaging Report</option>
+                <option>Discharge Summary</option><option>Consultation Note</option><option>Laboratory Results</option>
+                <option>Patient Image</option><option>Other</option>
+            </select>
+            <div class="btn-group" style="margin-bottom:10px;">
+                <label class="btn btn-info" style="cursor:pointer;">📷 Take Photo
+                    <input type="file" accept="image/*" capture="environment" style="display:none;" onchange="capturePhoto(event,'np')">
+                </label>
+                <label class="btn btn-purple" style="cursor:pointer;">📁 Choose from Gallery / Files
+                    <input type="file" accept="image/*,application/pdf" multiple style="display:none;" onchange="capturePhoto(event,'np')">
+                </label>
+            </div>
+            <div id="np_photoRow" class="photo-capture-row"></div>
+        </div>
+
+        <div class="btn-group">
+            <button class="btn btn-success" onclick="saveNewPatient()">💾 Save Patient</button>
+            <button class="btn btn-secondary" onclick="closeModal('newPatientModal')">Cancel</button>
+        </div>
+    </div>
+</div>
+
+<!-- ============ EDIT PATIENT DETAILS MODAL ============ -->
+<div id="editPatientModal" class="modal">
+    <div class="modal-content">
+        <h2 style="margin-bottom:20px;">Edit Patient Details</h2>
+        <div class="info-card" style="margin-bottom:20px;">
+            <p>Patient ID</p>
+            <p id="ep_patientCode"></p>
+        </div>
+        <div class="form-group"><label>Date of Registration</label><input type="date" class="form-control" id="ep_regdate"></div>
+        <div class="grid-2">
+            <div class="form-group"><label>Full Name</label><input class="form-control" id="ep_name"></div>
+            <div class="form-group"><label>Date of Birth</label><input type="date" class="form-control" id="ep_dob"></div>
+            <div class="form-group">
+                <label>Sex</label>
+                <select class="form-control" id="ep_sex"><option value="">Select</option><option>Male</option><option>Female</option></select>
+            </div>
+            <div class="form-group"><label>Contact Number</label><input class="form-control" id="ep_contact"></div>
+            <div class="form-group"><label>Address</label><input class="form-control" id="ep_address"></div>
+            <div class="form-group"><label>Birth Weight (kg)</label><input type="number" step="0.01" class="form-control" id="ep_birthweight"></div>
+            <div class="form-group"><label>Gestation (weeks)</label><input type="number" class="form-control" id="ep_gestation"></div>
+        </div>
+        <div class="btn-group">
+            <button class="btn btn-success" onclick="saveEditPatient()">💾 Save Changes</button>
+            <button class="btn btn-secondary" onclick="closeModal('editPatientModal')">Cancel</button>
+        </div>
+    </div>
+</div>
+
+<!-- ============ SEARCH MODAL ============ -->
+<div id="searchModal" class="modal">
+    <div class="modal-content">
+        <h2 style="margin-bottom:20px;">Search Patients</h2>
+        <div class="grid-2">
+            <div class="form-group">
+                <label>Search by</label>
+                <select class="form-control" id="searchMode" onchange="document.getElementById('searchQuery').value=''; hideSearchSuggestions();">
+                    <option value="name">Name</option>
+                    <option value="id">Patient ID</option>
+                    <option value="contact">Contact Number</option>
+                    <option value="diagnosis">Diagnosis (text or ICD code)</option>
+                    <option value="hospital">Hospital / Location</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Query</label>
+                <input class="form-control" id="searchQuery" oninput="renderSearchSuggestions()" onkeydown="if(event.key==='Enter') { hideSearchSuggestions(); runSearch(); }" autocomplete="off">
+                <div id="searchSuggestions" class="icd-search-results hidden"></div>
+            </div>
+        </div>
+        <div class="btn-group" style="margin-bottom:20px;">
+            <button class="btn btn-primary" onclick="hideSearchSuggestions(); runSearch();">🔍 Search</button>
+            <button class="btn btn-orange" onclick="exportSearchResultsToExcel()">📊 Export Results to Excel</button>
+            <button class="btn btn-purple" onclick="exportAllPatientsToExcel()">📊 Export ALL Patients to Excel</button>
+            <button class="btn btn-secondary" onclick="closeModal('searchModal')">Close</button>
+        </div>
+        <p id="exportStatus" style="color:#666; font-size:13px;"></p>
+        <div id="searchResults"></div>
+    </div>
+</div>
+
+<!-- ============ NEW / EDIT ENCOUNTER MODAL ============ -->
+<div id="newEncounterModal" class="modal">
+    <div class="modal-content">
+        <h2 id="ne_modalTitle" style="margin-bottom:20px;">New Encounter</h2>
+        <p id="ne_patientLabel" style="color:#666; margin-bottom:20px;"></p>
+
+        <div class="grid-2">
+            <div class="form-group">
+                <label>Location / Hospital</label>
+                <select class="form-control" id="ne_location"><option>SBSCH</option><option>Asiri Hospital</option><option>Suwa Sewana Hospital</option></select>
+            </div>
+            <div class="form-group">
+                <label>Patient Type</label>
+                <select class="form-control" id="ne_patienttype"><option>Outpatient</option><option>Inpatient</option></select>
+            </div>
+            <div class="form-group"><label>Visit / Admission Number</label><input type="text" class="form-control" id="ne_visitnum"></div>
+            <div class="form-group"><label>Ward</label><input class="form-control" id="ne_ward"></div>
+            <div class="form-group">
+                <label>Admission Type</label>
+                <select class="form-control" id="ne_admtype"><option value="">Select</option><option>Requested</option><option>Urgent</option><option>Acute</option><option>Neonatal</option></select>
+            </div>
+            <div class="form-group"><label>Date of Admission/Visit</label><input type="date" class="form-control" id="ne_visitdate"></div>
+            <div class="form-group"><label>Date of Discharge</label><input type="date" class="form-control" id="ne_dischargedate"></div>
+            <div class="form-group"><label>Weight (kg)</label><input type="number" step="0.01" class="form-control" id="ne_weight"></div>
+        </div>
+        <div class="form-group"><label>Reason for Admission/Visit</label><input class="form-control" id="ne_reason" placeholder="e.g. Admitted for inguinal hernia repair"></div>
+
+        <div class="diagnosis-box">
+            <h3 style="margin-bottom:10px;">Diagnoses (up to 10)</h3>
+            <div class="form-group">
+                <label>Search ICD-10 Code</label>
+                <input class="form-control" id="ne_icdsearch" oninput="renderIcdResults('ne')" placeholder="Type to search (full ICD-10 index)…">
+                <div id="ne_icdresults" class="icd-search-results hidden"></div>
+            </div>
+            <div class="diagnosis-input-group">
+                <div class="form-group" style="margin-bottom:0;">
+                    <label>Or enter free text diagnosis</label>
+                    <input class="form-control" id="ne_freetext" list="freeTextDiagnosisList">
+                </div>
+                <button class="btn btn-primary" onclick="addFreeTextDiagnosis('ne')">Add</button>
+            </div>
+            <div id="ne_diagnosisList"></div>
+            <p style="color:#666; font-size:13px;"><span id="ne_diagCount">0</span> / 10 diagnoses added</p>
+        </div>
+
+        <div class="diagnosis-box">
+            <div class="flex-between" style="margin-bottom:0;">
+                <h3>Surgical Intervention(s)</h3>
+                <button type="button" class="btn btn-secondary" style="padding:6px 12px; font-size:13px;" onclick="addSurgicalBlock('ne')">➕ Add Another Intervention</button>
+            </div>
+            <div id="ne_surgical_container"></div>
+        </div>
+
+        <div class="diagnosis-box">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+    <h3 style="margin:0;">Consultation Notes</h3>
+    <button type="button" class="btn btn-secondary" style="padding:6px 12px; font-size:13px;" onclick="insertDateStamp('ne_consultnotes', false)">📅 Insert Date</button>
+</div>
+            <textarea class="form-control" id="ne_consultnotes" placeholder="Clinical notes from the consultation…"></textarea>
+        </div>
+
+        <div class="diagnosis-box">
+            <h3 style="margin-bottom:10px;">Investigations</h3>
+            <div class="form-group"><label>Haematological / Biochemical</label><textarea class="form-control" id="ne_inv_haem"></textarea></div>
+            <div class="form-group"><label>Imaging</label><textarea class="form-control" id="ne_inv_imaging"></textarea></div>
+            <div class="form-group"><label>Pathological</label><textarea class="form-control" id="ne_inv_path"></textarea></div>
+        </div>
+
+        <div class="diagnosis-box">
+            <h3 style="margin-bottom:10px;">Medications</h3>
+            <div class="med-row" style="font-weight:600; font-size:13px; color:#666;">
+                <span>Drug</span><span>Dose</span><span>Frequency</span><span>Duration</span><span>Route</span><span></span>
+            </div>
+            <div id="ne_medRows"></div>
+            <button class="btn btn-secondary" style="margin-top:6px;" onclick="addMedRow('ne')">➕ Add Medication</button>
+        </div>
+
+        <div class="diagnosis-box">
+            <h3 style="margin-bottom:10px;">Follow-up</h3>
+            <div class="grid-2">
+                <div class="form-group"><label>Follow-up Date</label><input type="date" class="form-control" id="ne_followupdate"></div>
+                <div class="form-group"><label>Follow-up Instructions</label><input class="form-control" id="ne_followupinstr"></div>
+            </div>
+        </div>
+
+        <div class="diagnosis-box">
+            <h3 style="margin-bottom:10px;">📷 Capture Documents</h3>
+            <select class="form-control" id="ne_doctype" style="margin-bottom:10px;">
+                <option value="">Select document type…</option>
+                <option>Demographic Details</option><option>Progress Report</option><option>Surgical Intervention</option><option>Imaging Report</option>
+                <option>Discharge Summary</option><option>Consultation Note</option><option>Laboratory Results</option>
+                <option>Patient Image</option><option>Other</option>
+            </select>
+            <div class="btn-group" style="margin-bottom:10px;">
+                <label class="btn btn-info" style="cursor:pointer;">📷 Take Photo
+                    <input type="file" accept="image/*" capture="environment" style="display:none;" onchange="capturePhoto(event,'ne')">
+                </label>
+                <label class="btn btn-purple" style="cursor:pointer;">📁 Choose from Gallery / Files
+                    <input type="file" accept="image/*,application/pdf" multiple style="display:none;" onchange="capturePhoto(event,'ne')">
+                </label>
+            </div>
+            <div id="ne_photoRow" class="photo-capture-row"></div>
+        </div>
+
+        <div class="btn-group">
+            <button class="btn btn-success" onclick="saveNewEncounter()">💾 Save Encounter</button>
+            <button class="btn btn-secondary" onclick="closeModal('newEncounterModal')">Cancel</button>
+        </div>
+    </div>
+</div>
+
+<!-- ============ MANAGE USERS MODAL (admin only) ============ -->
+<div id="manageUsersModal" class="modal">
+    <div class="modal-content">
+        <h2 style="margin-bottom:10px;">Manage Users</h2>
+        <p style="color:#666; font-size:14px; margin-bottom:20px;">
+            Only people on this list can open or enter patient records. Add the exact Google account
+            email they sign in with.
+        </p>
+        <div class="diagnosis-input-group">
+            <div class="form-group" style="margin-bottom:0;"><label>Google email</label><input class="form-control" id="mu_email" type="email" placeholder="doctor@gmail.com"></div>
+            <div class="form-group" style="margin-bottom:0;"><label>Name (optional)</label><input class="form-control" id="mu_name" placeholder="Dr ..."></div>
+            <button class="btn btn-success" onclick="addAllowedUser()">➕ Add</button>
+        </div>
+        <p id="mu_status" style="font-size:13px; margin-bottom:15px;"></p>
+        <div class="alert alert-info" style="font-size:13px;">
+            While the Google sign-in app is in <strong>Testing</strong> mode, also add each new person as a
+            <strong>Test user</strong> in Google Cloud Console (Google Auth Platform → Audience).
+        </div>
+        <div id="mu_list">Loading…</div>
+        <div class="btn-group" style="margin-top:20px;">
+            <button class="btn btn-secondary" onclick="closeModal('manageUsersModal')">Close</button>
+        </div>
+    </div>
+</div>
+
+<!-- ============ OP NOTE FINDER MODAL ============ -->
+<div id="opNoteFinderModal" class="modal">
+    <div class="modal-content" style="max-width:900px; padding:0; overflow:hidden;">
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:15px 20px; border-bottom:1px solid #eee;">
+            <h3 style="margin:0;">Operative Note Finder</h3>
+            <button class="btn btn-secondary" onclick="closeModal('opNoteFinderModal')">Close</button>
+        </div>
+        <iframe id="opNoteFinderFrame" src="https://op-note-helper.lovable.app" style="width:100%; height:70vh; border:none;" allow="clipboard-write"></iframe>
+        <div style="padding:12px 20px; background:#f5f5f5; font-size:13px; color:#666;">
+            Generate your note above, then click <strong>Copy</strong> inside the app — it will insert automatically below.
+        </div>
+    </div>
+</div>
+<!-- ============ LOADING OVERLAY ============ -->
+<div id="loadingOverlay" class="loading">
+    <div class="spinner"></div>
+    <p id="loadingText">Working…</p>
+</div>
+
+<script>
+/* =========================================================================
+   ICD-10 CODES — curated paediatric surgery set (expand any time by adding
+   more { code, description } entries to this array)
+   ========================================================================= */
+const ICD10_CODES = [
+    { code: 'P07.0', description: 'Extremely low birth weight newborn' },
+    { code: 'P07.1', description: 'Other low birth weight newborn' },
+    { code: 'P07.2', description: 'Extreme immaturity of newborn' },
+    { code: 'P07.3', description: 'Other preterm newborn' },
+    { code: 'P22.0', description: 'Respiratory distress syndrome of newborn' },
+    { code: 'P59.9', description: 'Neonatal jaundice, unspecified' },
+    { code: 'P35.0', description: 'Congenital rubella syndrome' },
+    { code: 'P36.9', description: 'Bacterial sepsis of newborn, unspecified' },
+    { code: 'Q21.0', description: 'Ventricular septal defect' },
+    { code: 'Q21.1', description: 'Atrial septal defect' },
+    { code: 'Q21.3', description: 'Tetralogy of Fallot' },
+    { code: 'Q25.0', description: 'Patent ductus arteriosus' },
+    { code: 'Q35.9', description: 'Cleft palate, unspecified' },
+    { code: 'Q36.9', description: 'Cleft lip, unspecified' },
+    { code: 'Q43.1', description: 'Hirschsprung disease' },
+    { code: 'Q79.2', description: 'Exomphalos' },
+    { code: 'Q79.3', description: 'Gastroschisis' },
+    { code: 'Q64.1', description: 'Exstrophy of urinary bladder' },
+    { code: 'Q62.0', description: 'Congenital hydronephrosis' },
+    { code: 'Q65.0', description: 'Congenital dislocation of hip, unilateral' },
+    { code: 'Q66.8', description: 'Other congenital deformities of feet' },
+    { code: 'Q90.9', description: 'Down syndrome, unspecified' },
+    { code: 'K40.90', description: 'Unilateral inguinal hernia, without obstruction or gangrene' },
+    { code: 'K35.80', description: 'Acute appendicitis' },
+    { code: 'K56.0', description: 'Intussusception' },
+    { code: 'K42.9', description: 'Umbilical hernia without obstruction or gangrene' },
+    { code: 'Q41.0', description: 'Congenital absence, atresia and stenosis of duodenum' },
+    { code: 'Q42.9', description: 'Congenital absence, atresia and stenosis of large intestine' },
+    { code: 'N13.5', description: 'Crossing vessel and stricture of ureter' },
+    { code: 'Q39.0', description: 'Atresia of oesophagus without fistula' },
+    { code: 'Q39.1', description: 'Atresia of oesophagus with tracheo-oesophageal fistula' },
+    { code: 'J18.9', description: 'Pneumonia, unspecified organism' },
+    { code: 'J06.9', description: 'Acute upper respiratory infection, unspecified' },
+    { code: 'J03.90', description: 'Acute tonsillitis, unspecified' },
+    { code: 'A09', description: 'Infectious gastroenteritis and colitis' },
+    { code: 'B34.9', description: 'Viral infection, unspecified' },
+    { code: 'B97.89', description: 'Other viral agents as the cause of diseases classified elsewhere' },
+    { code: 'A49.9', description: 'Bacterial infection, unspecified' },
+    { code: 'L03.90', description: 'Cellulitis, unspecified' },
+    { code: 'K35.30', description: 'Acute appendicitis with localized peritonitis' },
+    { code: 'Q60.0', description: 'Renal agenesis, unilateral' },
+    { code: 'Q60.1', description: 'Renal agenesis, bilateral' },
+    { code: 'Q60.2', description: 'Renal agenesis, unspecified' },
+    { code: 'Q60.3', description: 'Renal hypoplasia, unilateral' },
+    { code: 'Q60.4', description: 'Renal hypoplasia, bilateral' },
+    { code: 'Q60.6', description: 'Potter syndrome' },
+    { code: 'Q61.0', description: 'Congenital renal cyst' },
+    { code: 'Q61.1', description: 'Polycystic kidney, infantile type' },
+    { code: 'Q61.9', description: 'Cystic kidney disease, unspecified' },
+    { code: 'Q62.1', description: 'Atresia and stenosis of ureter' },
+    { code: 'Q62.2', description: 'Congenital megaureter' },
+    { code: 'Q62.4', description: 'Agenesis of ureter' },
+    { code: 'Q62.5', description: 'Duplication of ureter' },
+    { code: 'Q62.7', description: 'Congenital vesico-uretero-renal reflux' },
+    { code: 'Q63.1', description: 'Lobulated, fused and horseshoe kidney' },
+    { code: 'Q63.2', description: 'Ectopic kidney' },
+    { code: 'Q63.9', description: 'Congenital malformation of kidney, unspecified' },
+    { code: 'Q64.0', description: 'Epispadias' },
+    { code: 'Q64.2', description: 'Congenital posterior urethral valves' },
+    { code: 'Q64.3', description: 'Other atresia and stenosis of urethra and bladder neck' },
+    { code: 'Q64.4', description: 'Malformation of urachus' },
+    { code: 'Q64.6', description: 'Congenital diverticulum of bladder' },
+    { code: 'Q64.9', description: 'Congenital malformation of urinary system, unspecified' }
+];
+
+/* =========================================================================
+   GLOBAL STATE
+   ========================================================================= */
+const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+let accessToken = null;       // Google OAuth access token — Google Drive only
+let accessTokenExpiresAt = 0; // ms timestamp when the Drive token expires
+let pendingDriveResolve = null;
+let currentUser = null;       // { email, name, picture } — from Supabase sign-in
+let currentUserIsAdmin = false;
+let appEntered = false;
+let allowedUsersCache = [];
+const APP_URL = window.location.origin + window.location.pathname;
+let driveFolderId = null;
+
+let newPatientDiagnoses = [];
+let newPatientPhotos = [];    // { docType, driveFileId, driveViewLink, name }
+let newEncounterDiagnoses = [];
+let newEncounterPhotos = [];
+let currentPatient = null;    // patient row currently open in detail view
+let tokenClient = null;
+
+let newPatientMeds = [];      // { drug_name, dose, frequency, duration, route }
+let newEncounterMeds = [];
+let editingEncounterId = null; // set when the encounter modal is being used to EDIT an existing encounter
+let icd10Full = null;          // lazy-loaded full ICD-10 dataset: [[code, description], ...]
+let icd10FullLoading = null;   // promise while loading
+let lastSearchResults = [];    // patients from the most recent search (for Excel export)
+let currentPatientEncounters = [];
+let currentPatientDiagnoses = [];
+let currentPatientMedications = [];
+
+// Counters for the multi-intervention Surgical Intervention blocks — always
+// increment, never reused, so block field IDs stay unique within a form session.
+let newPatientSurgicalCounter = 0;
+let newEncounterSurgicalCounter = 0;
+
+// Common generic drug names for the medication datalist (names only — no dosing data,
+// since paediatric dosing/formulary data is licensed BNF-C content and cannot be embedded here).
+const GENERIC_DRUGS = [
+    'Paracetamol','Ibuprofen','Diclofenac','Co-amoxiclav','Amoxicillin','Ampicillin','Cefuroxime','Ceftriaxone',
+    'Metronidazole','Gentamicin','Vancomycin','Meropenem','Piperacillin-Tazobactam','Flucloxacillin',
+    'Omeprazole','Ranitidine','Ondansetron','Metoclopramide','Domperidone','Morphine','Fentanyl','Tramadol',
+    'Midazolam','Ketamine','Atropine','Adrenaline (Epinephrine)','Salbutamol','Hydrocortisone','Dexamethasone',
+    'Prednisolone','Furosemide','Spironolactone','Vitamin K (Phytomenadione)','Iron (Ferrous Sulfate)',
+    'Folic Acid','Multivitamins','Lactulose','Senna','Oral Rehydration Solution','Normal Saline',
+    'Dextrose 5%','Dextrose 10%','Sodium Bicarbonate','Potassium Chloride','Calcium Gluconate',
+    'Fluconazole','Nystatin','Aciclovir','Chloramphenicol (Eye/Ear)','Mupirocin','Silver Sulfadiazine'
+];
+
+/* =========================================================================
+   SIGN-IN (Supabase Auth with Google) + GOOGLE DRIVE AUTHORIZATION
+   -------------------------------------------------------------------------
+   • Identity: Supabase Auth signs the person in with their Google account.
+     Every database request then carries that sign-in, and the database's
+     Row Level Security rules only allow emails on the allowed_users list.
+   • Google Drive: a separate, short-lived Google token (drive.file scope),
+     requested only when someone opens a form or clicks "Connect Google Drive".
+   ========================================================================= */
+window.onload = async function () {
+    tokenClient = google.accounts.oauth2.initTokenClient({
+        client_id: GOOGLE_CLIENT_ID,
+        scope: 'https://www.googleapis.com/auth/drive.file',
+        callback: (tokenResponse) => {
+            const resolve = pendingDriveResolve; pendingDriveResolve = null;
+            if (tokenResponse.error) { updateDriveButton(); if (resolve) resolve(false); return; }
+            accessToken = tokenResponse.access_token;
+            accessTokenExpiresAt = Date.now() + (Number(tokenResponse.expires_in) || 3600) * 1000;
+            updateDriveButton();
+            if (resolve) resolve(true);
+        },
+        error_callback: () => {
+            const resolve = pendingDriveResolve; pendingDriveResolve = null;
+            updateDriveButton();
+            if (resolve) resolve(false);
+        }
+    });
+
+    document.getElementById('googleSignInBtn').onclick = signInWithGoogle;
+
+    const dl = document.getElementById('genericDrugList');
+    if (dl) dl.innerHTML = GENERIC_DRUGS.map(d => `<option value="${d}">`).join('');
+    if (/test/i.test(window.location.pathname)) document.getElementById('testBanner').classList.remove('hidden');
+
+    // Error returned from the Google/Supabase sign-in redirect, if any
+    const params = new URLSearchParams(window.location.search + '&' + window.location.hash.replace(/^#/, ''));
+    if (params.get('error_description')) showSigninError('Sign-in failed: ' + params.get('error_description'));
+
+    supabaseClient.auth.onAuthStateChange((event) => {
+        if (event === 'SIGNED_OUT') showSigninScreen();
+    });
+
+    const { data: { session } } = await supabaseClient.auth.getSession();
+    if (session && session.user) await enterApp(session.user);
+};
+
+async function signInWithGoogle() {
+    const btn = document.getElementById('googleSignInBtn');
+    btn.disabled = true; btn.textContent = 'Opening Google…';
+    const { error } = await supabaseClient.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo: APP_URL, queryParams: { prompt: 'select_account' } }
+    });
+    if (error) {
+        btn.disabled = false; btn.textContent = 'Sign in with Google';
+        showSigninError('Could not start sign-in: ' + error.message);
+    }
+}
+
+async function enterApp(user) {
+    if (appEntered) return;
+    const meta = user.user_metadata || {};
+    currentUser = {
+        email: (user.email || '').toLowerCase(),
+        name: meta.full_name || meta.name || user.email,
+        picture: meta.avatar_url || meta.picture || ''
+    };
+
+    // Is this email on the approved list?
+    const { data: me, error } = await supabaseClient
+        .from('allowed_users').select('email, is_admin').eq('email', currentUser.email).maybeSingle();
+
+    if (error || !me) {
+        const email = currentUser.email;
+        await supabaseClient.auth.signOut();
+        currentUser = null;
+        showSigninScreen();
+        showSigninError(error
+            ? 'Could not check your access (' + error.message + '). Please contact Dr Mathula Hettiarachchi.'
+            : email + ' is not authorised to use this database. Please ask Dr Mathula Hettiarachchi to add you.');
+        return;
+    }
+
+    appEntered = true;
+    currentUserIsAdmin = !!me.is_admin;
+    history.replaceState(null, '', APP_URL); // tidy the address bar after the sign-in redirect
+
+    document.getElementById('userAvatar').src = currentUser.picture;
+    document.getElementById('userName').textContent = currentUser.name || currentUser.email;
+    document.getElementById('manageUsersBtn').classList.toggle('hidden', !currentUserIsAdmin);
+    document.getElementById('signinError').classList.add('hidden');
+    document.getElementById('signinScreen').classList.add('hidden');
+    document.getElementById('appScreen').classList.remove('hidden');
+    updateDriveButton();
+
+    loadRecentPatients();
+    loadFreeTextDiagnosisList();
+    loadLogoDataUrl(); // pre-cache so Share-via-WhatsApp never has to wait on it
+}
+
+/* =========================================================================
+   FREE-TEXT DIAGNOSIS AUTOCOMPLETE — populated once at startup from every
+   previously entered free-text diagnosis, so the same wording can be reused
+   ========================================================================= */
+async function loadFreeTextDiagnosisList() {
+    const { data, error } = await supabaseClient.from('diagnoses').select('diagnosis_text').is('icd_code', null);
+    if (error) { console.error('Could not load previous diagnoses:', error); return; }
+    const unique = [...new Set((data || []).map(d => d.diagnosis_text).filter(Boolean))].sort();
+    const dl = document.getElementById('freeTextDiagnosisList');
+    if (dl) dl.innerHTML = unique.map(d => `<option value="${d.replace(/"/g, '&quot;')}">`).join('');
+}
+
+/* =========================================================================
+   FULL ICD-10 DATASET — lazy-loaded once, on first ICD search
+   ========================================================================= */
+function loadFullIcdDataset() {
+    if (icd10Full) return Promise.resolve(icd10Full);
+    if (icd10FullLoading) return icd10FullLoading;
+    icd10FullLoading = fetch(ICD10_FULL_PATH)
+        .then(r => r.json())
+        .then(data => { icd10Full = data; return data; })
+        .catch(err => { console.error('Could not load full ICD-10 dataset:', err); icd10Full = []; return icd10Full; });
+    return icd10FullLoading;
+}
+
+function showSigninScreen() {
+    appEntered = false;
+    document.getElementById('appScreen').classList.add('hidden');
+    document.getElementById('signinScreen').classList.remove('hidden');
+    const btn = document.getElementById('googleSignInBtn');
+    btn.disabled = false; btn.textContent = 'Sign in with Google';
+}
+
+async function signOut() {
+    if (accessToken) { try { google.accounts.oauth2.revoke(accessToken, () => {}); } catch (e) {} }
+    accessToken = null; accessTokenExpiresAt = 0;
+    currentUser = null; currentUserIsAdmin = false;
+    await supabaseClient.auth.signOut();
+    showSigninScreen();
+}
+
+function showSigninError(msg) {
+    const el = document.getElementById('signinError');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+}
+
+/* ---- Google Drive token ---- */
+function driveTokenValid() {
+    return !!accessToken && Date.now() < accessTokenExpiresAt - 60000;
+}
+
+// Gets a Drive token if we don't have a fresh one. Must be called from a click
+// (browsers block the Google pop-up otherwise). Resolves true/false.
+function ensureDriveToken() {
+    if (driveTokenValid()) return Promise.resolve(true);
+    if (!tokenClient) return Promise.resolve(false);
+    return new Promise((resolve) => {
+        pendingDriveResolve = resolve;
+        tokenClient.requestAccessToken({ prompt: '', login_hint: currentUser ? currentUser.email : undefined });
+    });
+}
+
+function connectDrive() {
+    ensureDriveToken().then(ok => { if (!ok) alert('Google Drive was not connected. Allow the pop-up and try again.'); });
+}
+
+function updateDriveButton() {
+    const btn = document.getElementById('driveBtn');
+    if (!btn) return;
+    if (driveTokenValid()) { btn.textContent = '✅ Drive connected'; btn.className = 'btn btn-secondary'; }
+    else { btn.textContent = '🔗 Connect Google Drive'; btn.className = 'btn btn-info'; }
+}
+
+/* Re-request a Drive token if a Drive call comes back unauthorized */
+function refreshTokenAndRetry(retryFn) {
+    accessToken = null; accessTokenExpiresAt = 0;
+    ensureDriveToken().then(async ok => { if (ok) await retryFn(); });
+}
+
+/* =========================================================================
+   MANAGE USERS (administrator only) — the allowed_users list
+   ========================================================================= */
+function escapeHtml(str) {
+    return String(str == null ? '' : str).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function openManageUsers() {
+    if (!currentUserIsAdmin) return;
+    document.getElementById('mu_email').value = '';
+    document.getElementById('mu_name').value = '';
+    document.getElementById('mu_status').textContent = '';
+    openModal('manageUsersModal');
+    loadAllowedUsers();
+}
+
+async function loadAllowedUsers() {
+    const el = document.getElementById('mu_list');
+    el.innerHTML = 'Loading…';
+    const { data, error } = await supabaseClient
+        .from('allowed_users').select('*').order('is_admin', { ascending: false }).order('email');
+    if (error) { el.innerHTML = '<p style="color:#c62828;">Could not load users: ' + escapeHtml(error.message) + '</p>'; return; }
+    allowedUsersCache = data || [];
+    el.innerHTML = `<h3 style="margin-bottom:10px;">${allowedUsersCache.length} approved user(s)</h3>` + allowedUsersCache.map((u, i) => `
+        <div class="doc-item">
+            <span>
+                <strong>${escapeHtml(u.email)}</strong>${u.full_name ? ' — ' + escapeHtml(u.full_name) : ''}
+                ${u.is_admin ? '<span class="badge badge-orange" style="margin-left:6px;">Admin</span>' : ''}
+                <br><span style="color:#888; font-size:12px;">Added ${new Date(u.added_at).toLocaleDateString('en-GB')}${u.added_by ? ' by ' + escapeHtml(u.added_by) : ''}</span>
+            </span>
+            ${u.email === currentUser.email ? '<span style="color:#999; font-size:12px;">(you)</span>'
+                : `<button class="btn btn-danger" style="padding:6px 12px;" onclick="removeAllowedUser(${i})">Remove</button>`}
+        </div>`).join('');
+}
+
+async function addAllowedUser() {
+    const status = document.getElementById('mu_status');
+    const email = document.getElementById('mu_email').value.trim().toLowerCase();
+    const name = document.getElementById('mu_name').value.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { status.style.color = '#c62828'; status.textContent = 'Please enter a valid email address.'; return; }
+    const { error } = await supabaseClient.from('allowed_users').insert({ email, full_name: name || null, added_by: currentUser.email });
+    if (error) {
+        status.style.color = '#c62828';
+        status.textContent = error.code === '23505' ? email + ' is already on the list.' : 'Could not add: ' + error.message;
+        return;
+    }
+    status.style.color = '#2e7d32';
+    status.textContent = '✅ ' + email + ' added. They can now sign in.';
+    document.getElementById('mu_email').value = '';
+    document.getElementById('mu_name').value = '';
+    loadAllowedUsers();
+}
+
+async function removeAllowedUser(index) {
+    const u = allowedUsersCache[index];
+    if (!u || u.email === currentUser.email) return;
+    if (!confirm('Remove ' + u.email + '?\n\nThey will no longer be able to open or enter patient records. Records they already entered are kept.')) return;
+    const { error } = await supabaseClient.from('allowed_users').delete().eq('email', u.email);
+    const status = document.getElementById('mu_status');
+    if (error) { status.style.color = '#c62828'; status.textContent = 'Could not remove: ' + error.message; return; }
+    status.style.color = '#2e7d32';
+    status.textContent = u.email + ' removed.';
+    loadAllowedUsers();
+}
+
+/* =========================================================================
+   LOADING OVERLAY
+   ========================================================================= */
+function showLoading(text) {
+    document.getElementById('loadingText').textContent = text || 'Working…';
+    document.getElementById('loadingOverlay').classList.add('active');
+}
+function hideLoading() {
+    document.getElementById('loadingOverlay').classList.remove('active');
+}
+
+/* =========================================================================
+   MODAL HELPERS
+   ========================================================================= */
+function closeModal(id) { document.getElementById(id).classList.remove('active'); }
+function openModal(id) { document.getElementById(id).classList.add('active'); }
+
+/* =========================================================================
+   OP NOTE FINDER — opNoteFinderTarget now holds the exact field id of the
+   surgical intervention block currently being filled (e.g. 'np_surgical_2')
+   ========================================================================= */
+let opNoteFinderTarget = null;
+
+function openOpNoteFinder(fieldId) {
+    opNoteFinderTarget = fieldId;
+    openModal('opNoteFinderModal');
+}
+
+function insertDateStamp(fieldId, isRichText) {
+    const field = document.getElementById(fieldId);
+    if (!field) return;
+    const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' });
+    if (isRichText) {
+        field.innerHTML = field.innerHTML ? field.innerHTML + '<p><strong>' + dateStr + '</strong></p>' : '<p><strong>' + dateStr + '</strong></p>';
+    } else {
+        field.value = field.value ? field.value + '\n\n' + dateStr + '\n' : dateStr + '\n';
+        field.focus();
+    }
+}
+
+window.addEventListener('message', function(event) {
+    if (event.origin !== 'https://op-note-helper.lovable.app') return;
+    if (event.data && event.data.type === 'operativeNote' && opNoteFinderTarget) {
+        const field = document.getElementById(opNoteFinderTarget);
+        if (field) {
+            const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' });
+            const noteHtml = event.data.text.replace(/\n/g, '<br>');
+            const entryHtml = '<p><strong>' + dateStr + '</strong></p><p>' + noteHtml + '</p>';
+            field.innerHTML = field.innerHTML ? field.innerHTML + entryHtml : entryHtml;
+            closeModal('opNoteFinderModal');
+        }
+    }
+});
+
+/* =========================================================================
+   SURGICAL INTERVENTION — multiple independent blocks per encounter, each
+   with its own toolbar (bold/italic/font size, Find Op Note, Insert Date)
+   and its own contenteditable field. Blocks are combined into one HTML
+   string for storage, each wrapped in a .intervention-block div and
+   separated by an <hr class="intervention-block-sep">, so they can be
+   split back apart when editing an existing encounter.
+   prefix: 'np' or 'ne'   index: 0,1,2… unique within this form session
+   ========================================================================= */
+function renderSurgicalBlock(prefix, index) {
+    const fieldId = prefix + '_surgical_' + index;
+    const blockId = prefix + '_surgical_block_' + index;
+    return `
+        <div class="intervention-block" id="${blockId}">
+            <div class="rte-toolbar">
+                <button type="button" onclick="rteCmd('${fieldId}','bold')"><strong>B</strong></button>
+                <button type="button" onclick="rteCmd('${fieldId}','italic')"><em>I</em></button>
+                <select onchange="rteFontSize('${fieldId}', this.value)">
+                    <option value="">Font size</option>
+                    <option value="2">Small</option>
+                    <option value="3">Normal</option>
+                    <option value="5">Large</option>
+                    <option value="7">Extra large</option>
+                </select>
+                <button type="button" onclick="openOpNoteFinder('${fieldId}')" style="background:#1976d2; color:white; border:none;">🔍 Find Op Note</button>
+                <button type="button" onclick="insertDateStamp('${fieldId}', true)" style="background:#43a047; color:white; border:none;">📅 Insert Date</button>
+                <button type="button" onclick="removeSurgicalBlock('${prefix}',${index})" style="margin-left:auto; background:#e53935; color:white; border:none;">✕ Remove</button>
+            </div>
+            <div id="${fieldId}" class="rte-editable" contenteditable="true" data-placeholder="Describe the procedure, findings, steps…"></div>
+        </div>
+    `;
+}
+
+function addSurgicalBlock(prefix) {
+    if (prefix === 'np') newPatientSurgicalCounter++; else newEncounterSurgicalCounter++;
+    const index = prefix === 'np' ? newPatientSurgicalCounter : newEncounterSurgicalCounter;
+    const container = document.getElementById(prefix + '_surgical_container');
+    container.insertAdjacentHTML('beforeend', '<hr class="intervention-block-sep">' + renderSurgicalBlock(prefix, index));
+}
+
+function removeSurgicalBlock(prefix, index) {
+    const container = document.getElementById(prefix + '_surgical_container');
+    const blockEl = document.getElementById(prefix + '_surgical_block_' + index);
+    if (!blockEl) return;
+    // Remove a preceding divider too, if there is one, so blank gaps don't build up
+    if (blockEl.previousElementSibling && blockEl.previousElementSibling.classList.contains('intervention-block-sep')) {
+        blockEl.previousElementSibling.remove();
+    }
+    blockEl.remove();
+}
+
+// Resets the Surgical Intervention section back to a single empty block (used when
+// opening a fresh New Patient / New Encounter form)
+function resetSurgicalBlocks(prefix) {
+    if (prefix === 'np') newPatientSurgicalCounter = 0; else newEncounterSurgicalCounter = 0;
+    const container = document.getElementById(prefix + '_surgical_container');
+    container.innerHTML = renderSurgicalBlock(prefix, 0);
+}
+
+// Loads a saved surgical_intervention_html string back into one block per
+// intervention (used when opening an existing encounter for editing).
+// Falls back to a single block for older records saved before this feature.
+function loadSurgicalBlocks(prefix, html) {
+    const container = document.getElementById(prefix + '_surgical_container');
+    if (!html) { resetSurgicalBlocks(prefix); return; }
+
+    const temp = document.createElement('div');
+    temp.innerHTML = html;
+    const savedBlocks = temp.querySelectorAll('.intervention-block');
+
+    if (savedBlocks.length === 0) {
+        // Legacy record: one plain block, no wrapper markup
+        if (prefix === 'np') newPatientSurgicalCounter = 0; else newEncounterSurgicalCounter = 0;
+        container.innerHTML = renderSurgicalBlock(prefix, 0);
+        document.getElementById(prefix + '_surgical_0').innerHTML = html;
+        return;
+    }
+
+    if (prefix === 'np') newPatientSurgicalCounter = savedBlocks.length - 1; else newEncounterSurgicalCounter = savedBlocks.length - 1;
+    let out = '';
+    savedBlocks.forEach((_, i) => { out += (i > 0 ? '<hr class="intervention-block-sep">' : '') + renderSurgicalBlock(prefix, i); });
+    container.innerHTML = out;
+    savedBlocks.forEach((block, i) => { document.getElementById(prefix + '_surgical_' + i).innerHTML = block.innerHTML; });
+}
+
+// Gathers every non-empty block's content into one combined HTML string ready
+// for saving. Returns null if every block is empty.
+function getSurgicalHtml(prefix) {
+    const container = document.getElementById(prefix + '_surgical_container');
+    const editables = container.querySelectorAll('.rte-editable');
+    const parts = [];
+    editables.forEach(ed => {
+        if (ed.innerHTML && ed.innerHTML.trim()) parts.push('<div class="intervention-block">' + ed.innerHTML + '</div>');
+    });
+    return parts.length > 0 ? parts.join('<hr class="intervention-block-sep">') : null;
+}
+
+/* =========================================================================
+   ICD-10 SEARCH (shared by new-patient and new-encounter forms)
+   prefix: 'np' or 'ne'
+   ========================================================================= */
+async function renderIcdResults(prefix) {
+    const query = document.getElementById(prefix + '_icdsearch').value.trim().toLowerCase();
+    const resultsEl = document.getElementById(prefix + '_icdresults');
+    if (!query) { resultsEl.classList.add('hidden'); resultsEl.innerHTML = ''; return; }
+
+    resultsEl.innerHTML = '<div class="icd-item" style="color:#999;">Searching…</div>';
+    resultsEl.classList.remove('hidden');
+
+    const fullData = await loadFullIcdDataset();
+    let currentQuery = document.getElementById(prefix + '_icdsearch').value.trim().toLowerCase();
+    if (currentQuery !== query) return;
+
+    const seen = new Set();
+    const matches = [];
+
+    // Curated paediatric-surgery list first (fastest, most relevant for this practice)
+    for (const item of ICD10_CODES) {
+        if (matches.length >= 20) break;
+        if (item.code.toLowerCase().includes(query) || item.description.toLowerCase().includes(query)) {
+            matches.push({ ...item, source: 'ICD-10' }); seen.add(item.code);
+        }
+    }
+    // Then the full ICD-10 index
+    for (const [code, description] of fullData) {
+        if (matches.length >= 20) break;
+        if (seen.has(code)) continue;
+        if (code.toLowerCase().includes(query) || description.toLowerCase().includes(query)) {
+            matches.push({ code, description, source: 'ICD-10' }); seen.add(code);
+        }
+    }
+
+    // Show ICD-10 matches right away, then fetch ICD-11 in the background for
+    // common problems/symptoms that ICD-10 doesn't cover well
+    renderIcdMatchList(resultsEl, prefix, matches, true);
+
+    const icd11Matches = await searchIcd11(query);
+    currentQuery = document.getElementById(prefix + '_icdsearch').value.trim().toLowerCase();
+    if (currentQuery !== query) return;
+
+    icd11Matches.forEach(m => {
+        if (!seen.has(m.code)) { matches.push({ ...m, source: 'ICD-11' }); seen.add(m.code); }
+    });
+
+    renderIcdMatchList(resultsEl, prefix, matches, false);
+}
+
+function renderIcdMatchList(resultsEl, prefix, matches, stillLoadingIcd11) {
+    if (matches.length === 0) {
+        resultsEl.innerHTML = stillLoadingIcd11
+            ? '<div class="icd-item" style="color:#999;">Searching…</div>'
+            : '<div class="icd-item" style="color:#999;">No matches — you can add it as free text instead</div>';
+        return;
+    }
+    resultsEl.innerHTML = matches.map(m =>
+        `<div class="icd-item" onclick="selectIcd('${prefix}','${m.code}', ${JSON.stringify(m.description).replace(/"/g, '&quot;')})">
+            <strong>${m.code}</strong> — ${m.description} <span style="color:#999; font-size:11px;">(${m.source})</span>
+         </div>`
+    ).join('') + (stillLoadingIcd11 ? '<div class="icd-item" style="color:#999; font-style:italic;">Searching ICD-11 for more…</div>' : '');
+}
+
+async function searchIcd11(query) {
+    try {
+        const url = `https://clinicaltables.nlm.nih.gov/api/icd11_codes/v3/search?terms=${encodeURIComponent(query)}&maxList=10`;
+        const resp = await fetch(url);
+        const data = await resp.json();
+        const rows = data[3] || [];
+        return rows.map(r => ({ code: r[0], description: r[1] }));
+    } catch (err) {
+        console.error('ICD-11 lookup failed:', err);
+        return [];
+    }
+}
+
+function selectIcd(prefix, code, description) {
+    addDiagnosis(prefix, code, description);
+    document.getElementById(prefix + '_icdsearch').value = '';
+    document.getElementById(prefix + '_icdresults').classList.add('hidden');
+}
+
+function addFreeTextDiagnosis(prefix) {
+    const input = document.getElementById(prefix + '_freetext');
+    const text = input.value.trim();
+    if (!text) return;
+    addDiagnosis(prefix, null, text);
+    input.value = '';
+}
+
+function addDiagnosis(prefix, icdCode, text) {
+    const list = prefix === 'np' ? newPatientDiagnoses : newEncounterDiagnoses;
+    if (list.length >= 10) { alert('Maximum 10 diagnoses per encounter.'); return; }
+    list.push({ icd_code: icdCode, diagnosis_text: text, notes: '' });
+    renderDiagnosisList(prefix);
+}
+
+function removeDiagnosis(prefix, index) {
+    const list = prefix === 'np' ? newPatientDiagnoses : newEncounterDiagnoses;
+    list.splice(index, 1);
+    renderDiagnosisList(prefix);
+}
+
+function updateDiagnosisNote(prefix, index, value) {
+    const list = prefix === 'np' ? newPatientDiagnoses : newEncounterDiagnoses;
+    if (list[index]) list[index].notes = value;
+}
+
+function renderDiagnosisList(prefix) {
+    const list = prefix === 'np' ? newPatientDiagnoses : newEncounterDiagnoses;
+    const el = document.getElementById(prefix + '_diagnosisList');
+    el.innerHTML = list.map((d, i) => `
+        <div class="diagnosis-item" style="flex-direction:column; align-items:stretch; gap:8px;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+                <span>${d.icd_code ? '<strong>' + d.icd_code + '</strong> — ' : ''}${d.diagnosis_text}</span>
+                <button class="btn btn-danger" style="padding:6px 12px;" onclick="removeDiagnosis('${prefix}',${i})">Remove</button>
+            </div>
+            <input class="form-control" style="font-size:14px;" placeholder="Note about this diagnosis (e.g. side, status, follow-up)…"
+                   value="${(d.notes || '').replace(/"/g, '&quot;')}" onchange="updateDiagnosisNote('${prefix}',${i},this.value)">
+        </div>
+    `).join('') || '<p style="color:#999;">No diagnoses added yet</p>';
+    document.getElementById(prefix + '_diagCount').textContent = list.length;
+}
+
+/* =========================================================================
+   RICH TEXT — bold, italic, font size, now taking the exact field id
+   directly (used by the surgical intervention blocks above)
+   ========================================================================= */
+function rteCmd(fieldId, cmd) {
+    document.getElementById(fieldId).focus();
+    document.execCommand(cmd, false, null);
+}
+function rteFontSize(fieldId, size) {
+    if (!size) return;
+    document.getElementById(fieldId).focus();
+    document.execCommand('fontSize', false, size);
+}
+
+/* =========================================================================
+   MEDICATIONS — add/remove rows for the current form (prefix: 'np' or 'ne')
+   ========================================================================= */
+function addMedRow(prefix) {
+    const list = prefix === 'np' ? newPatientMeds : newEncounterMeds;
+    list.push({ drug_name: '', dose: '', frequency: '', duration: '', route: '' });
+    renderMedRows(prefix);
+}
+function removeMedRow(prefix, index) {
+    const list = prefix === 'np' ? newPatientMeds : newEncounterMeds;
+    list.splice(index, 1);
+    renderMedRows(prefix);
+}
+function updateMedField(prefix, index, field, value) {
+    const list = prefix === 'np' ? newPatientMeds : newEncounterMeds;
+    list[index][field] = value;
+}
+function renderMedRows(prefix) {
+    const list = prefix === 'np' ? newPatientMeds : newEncounterMeds;
+    const el = document.getElementById(prefix + '_medRows');
+    el.innerHTML = list.map((m, i) => `
+        <div class="med-row">
+            <input list="genericDrugList" placeholder="Drug name" value="${m.drug_name || ''}" onchange="updateMedField('${prefix}',${i},'drug_name',this.value)">
+            <input placeholder="Dose" value="${m.dose || ''}" onchange="updateMedField('${prefix}',${i},'dose',this.value)">
+            <input placeholder="Frequency" value="${m.frequency || ''}" onchange="updateMedField('${prefix}',${i},'frequency',this.value)">
+            <input placeholder="Duration" value="${m.duration || ''}" onchange="updateMedField('${prefix}',${i},'duration',this.value)">
+            <input placeholder="Route" value="${m.route || ''}" onchange="updateMedField('${prefix}',${i},'route',this.value)">
+            <button class="btn btn-danger" style="padding:6px 10px;" onclick="removeMedRow('${prefix}',${i})">✕</button>
+        </div>
+    `).join('') || '<p style="color:#999; font-size:13px;">No medications added</p>';
+}
+
+/* =========================================================================
+   GOOGLE DRIVE — folder resolution + photo upload
+   ========================================================================= */
+async function getDriveFolderId() {
+    if (driveFolderId) return driveFolderId;
+    if (!driveTokenValid()) throw new Error('AUTH_EXPIRED');
+
+    const q = encodeURIComponent(`name='${DRIVE_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+    const searchResp = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`, {
+        headers: { Authorization: 'Bearer ' + accessToken }
+    });
+    const searchData = await searchResp.json();
+
+    if (searchData.files && searchData.files.length > 0) {
+        driveFolderId = searchData.files[0].id;
+        return driveFolderId;
+    }
+
+    // Not found — create it
+    const createResp = await fetch('https://www.googleapis.com/drive/v3/files', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: DRIVE_FOLDER_NAME, mimeType: 'application/vnd.google-apps.folder' })
+    });
+    const createData = await createResp.json();
+    driveFolderId = createData.id;
+    return driveFolderId;
+}
+
+async function uploadFileToDrive(file, fileName) {
+    if (!driveTokenValid()) throw new Error('AUTH_EXPIRED');
+    const folderId = await getDriveFolderId();
+    const metadata = { name: fileName, parents: [folderId] };
+
+    const form = new FormData();
+    form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+    form.append('file', file);
+
+    const resp = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + accessToken },
+        body: form
+    });
+
+    if (resp.status === 401) {
+        // Token expired mid-session — ask for a fresh one and let the user retry the capture
+        throw new Error('AUTH_EXPIRED');
+    }
+
+    const data = await resp.json();
+    return { id: data.id, viewLink: data.webViewLink || `https://drive.google.com/file/d/${data.id}/view` };
+}
+
+async function capturePhoto(event, prefix) {
+    const files = Array.from(event.target.files || []);
+    if (files.length === 0) return;
+    const docType = document.getElementById(prefix + '_doctype').value;
+    if (!docType) { alert('Please select a document type first.'); event.target.value = ''; return; }
+
+    const rowEl = document.getElementById(prefix + '_photoRow');
+    const patientCodeForName = prefix === 'np'
+        ? document.getElementById('newPatientCode').textContent
+        : (currentPatient ? currentPatient.patient_code : 'patient');
+
+    for (const file of files) {
+        const statusId = 'upload_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
+        rowEl.insertAdjacentHTML('beforeend', `<span id="${statusId}" class="upload-status">⏳ Uploading ${docType} (${file.name})…</span>`);
+
+        try {
+            const ext = (file.type === 'application/pdf') ? 'pdf' : (file.name.split('.').pop() || 'jpg');
+            const fileName = `${patientCodeForName}_${docType.replace(/\s+/g,'_')}_${Date.now()}.${ext}`;
+
+            const uploaded = await uploadFileToDrive(file, fileName);
+
+            const photoList = prefix === 'np' ? newPatientPhotos : newEncounterPhotos;
+            photoList.push({ docType, driveFileId: uploaded.id, driveViewLink: uploaded.viewLink, name: fileName });
+
+            document.getElementById(statusId).outerHTML = `<span class="upload-status">✅ ${docType} uploaded (${file.name})</span>`;
+        } catch (err) {
+            if (err.message === 'AUTH_EXPIRED') {
+                accessToken = null; accessTokenExpiresAt = 0; updateDriveButton();
+                document.getElementById(statusId).outerHTML = `<span class="upload-status" style="color:#c62828;">Google Drive not connected (${escapeHtml(file.name)}) — <button type="button" class="btn btn-info" style="padding:4px 10px; font-size:12px;" onclick="connectDrive()">🔗 Connect Drive</button> then choose the file again</span>`;
+            } else {
+                document.getElementById(statusId).outerHTML = `<span class="upload-status" style="color:#c62828;">❌ Upload failed (${file.name}) — try again</span>`;
+                console.error(err);
+            }
+        }
+    }
+    event.target.value = '';
+}
+
+/* =========================================================================
+   PATIENT CODE GENERATION
+   ========================================================================= */
+function generatePatientCode() {
+    const now = new Date();
+    const dd = String(now.getDate()).padStart(2, '0');
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const yy = String(now.getFullYear()).slice(-2);
+    const rand = String(Math.floor(Math.random() * 900) + 100);
+    return `SBSCH${dd}${mm}${yy}${rand}`;
+}
+
+/* =========================================================================
+   NEW PATIENT
+   ========================================================================= */
+function openNewPatientModal() {
+    ensureDriveToken();
+    newPatientDiagnoses = [];
+    newPatientPhotos = [];
+    newPatientMeds = [];
+    document.getElementById('newPatientCode').textContent = generatePatientCode();
+    ['np_name','np_dob','np_contact','np_address','np_birthweight','np_gestation','np_visitnum','np_ward','np_visitdate','np_dischargedate','np_weight','np_reason','np_icdsearch','np_freetext','np_inv_haem','np_inv_imaging','np_inv_path','np_followupdate','np_followupinstr','np_consultnotes']
+        .forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+    document.getElementById('np_sex').value = '';
+    document.getElementById('np_admtype').value = '';
+    document.getElementById('np_doctype').value = '';
+    document.getElementById('np_photoRow').innerHTML = '';
+    resetSurgicalBlocks('np');
+    document.getElementById('np_regdate').value = new Date().toISOString().slice(0, 10);
+    renderDiagnosisList('np');
+    renderMedRows('np');
+    openModal('newPatientModal');
+}
+
+async function saveNewPatient() {
+    const name = document.getElementById('np_name').value.trim();
+    if (!name) { alert('Please enter the patient name.'); return; }
+
+    showLoading('Saving patient…');
+    try {
+        const patientCode = document.getElementById('newPatientCode').textContent;
+
+        const { data: patientRows, error: patientErr } = await supabaseClient.from('patients').insert({
+            patient_code: patientCode,
+            full_name: name,
+            registration_date: document.getElementById('np_regdate').value || new Date().toISOString().slice(0, 10),
+            date_of_birth: document.getElementById('np_dob').value || null,
+            sex: document.getElementById('np_sex').value || null,
+            contact_number: document.getElementById('np_contact').value || null,
+            address: document.getElementById('np_address').value || null,
+            birth_weight_kg: parseFloat(document.getElementById('np_birthweight').value) || null,
+            gestation_weeks: parseFloat(document.getElementById('np_gestation').value) || null,
+            created_by: currentUser.email
+        }).select().single();
+
+        if (patientErr) throw patientErr;
+        const patientId = patientRows.id;
+
+        const { data: encounterRow, error: encErr } = await supabaseClient.from('encounters').insert({
+            patient_id: patientId,
+            location: document.getElementById('np_location').value,
+            patient_type: document.getElementById('np_patienttype').value,
+            visit_or_admission_number: document.getElementById('np_visitnum').value || null,
+            ward: document.getElementById('np_ward').value || null,
+            admission_type: document.getElementById('np_admtype').value || null,
+            date_of_visit: document.getElementById('np_visitdate').value || null,
+            date_of_discharge: document.getElementById('np_dischargedate').value || null,
+            weight_kg: parseFloat(document.getElementById('np_weight').value) || null,
+            reason_for_admission: document.getElementById('np_reason').value || null,
+            surgical_intervention_html: getSurgicalHtml('np'),
+            consultation_notes: document.getElementById('np_consultnotes').value || null,
+            investigations_haematology: document.getElementById('np_inv_haem').value || null,
+            investigations_imaging: document.getElementById('np_inv_imaging').value || null,
+            investigations_pathology: document.getElementById('np_inv_path').value || null,
+            follow_up_date: document.getElementById('np_followupdate').value || null,
+            follow_up_instructions: document.getElementById('np_followupinstr').value || null,
+            created_by: currentUser.email
+        }).select().single();
+
+        if (encErr) throw encErr;
+        const encounterId = encounterRow.id;
+
+        if (newPatientDiagnoses.length > 0) {
+            const diagRows = newPatientDiagnoses.map(d => ({
+                encounter_id: encounterId, patient_id: patientId, icd_code: d.icd_code, diagnosis_text: d.diagnosis_text, notes: d.notes || null
+            }));
+            const { error: diagErr } = await supabaseClient.from('diagnoses').insert(diagRows);
+            if (diagErr) throw diagErr;
+        }
+
+        const validMeds = newPatientMeds.filter(m => m.drug_name && m.drug_name.trim());
+        if (validMeds.length > 0) {
+            const medRows = validMeds.map(m => ({
+                encounter_id: encounterId, patient_id: patientId,
+                drug_name: m.drug_name, dose: m.dose || null, frequency: m.frequency || null,
+                duration: m.duration || null, route: m.route || null
+            }));
+            const { error: medErr } = await supabaseClient.from('medications').insert(medRows);
+            if (medErr) throw medErr;
+        }
+
+        if (newPatientPhotos.length > 0) {
+            const docRows = newPatientPhotos.map(p => ({
+                patient_id: patientId, encounter_id: encounterId, document_type: p.docType,
+                drive_file_id: p.driveFileId, drive_view_link: p.driveViewLink, uploaded_by: currentUser.email
+            }));
+            const { error: docErr } = await supabaseClient.from('documents').insert(docRows);
+            if (docErr) throw docErr;
+        }
+
+        hideLoading();
+        closeModal('newPatientModal');
+        loadRecentPatients();
+        openPatientDetail(patientId);
+    } catch (err) {
+        hideLoading();
+        alert('Error saving patient: ' + (err.message || JSON.stringify(err)));
+        console.error(err);
+    }
+}
+
+/* =========================================================================
+   HOME / RECENT PATIENTS
+   ========================================================================= */
+async function loadRecentPatients() {
+    const el = document.getElementById('recentPatientsList');
+    const { data, error } = await supabaseClient
+        .from('patients')
+        .select('id, patient_code, full_name, date_of_birth, sex, created_at')
+        .order('created_at', { ascending: false })
+        .limit(10);
+
+    if (error) { el.innerHTML = '<p style="color:#c62828;">Could not load patients.</p>'; console.error(error); return; }
+
+    renderGroupedPatientList(el, data);
+
+    if (data && data.length === 10) {
+        el.insertAdjacentHTML('beforeend', `
+            <div style="text-align:center; margin-top:15px;">
+                <button class="btn btn-secondary" id="loadMorePatientsBtn" onclick="loadAllPatients()">Load more</button>
+            </div>
+        `);
+    }
+}
+
+async function loadAllPatients() {
+    const btn = document.getElementById('loadMorePatientsBtn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Loading…'; }
+
+    const el = document.getElementById('recentPatientsList');
+    const { data, error } = await supabaseClient
+        .from('patients')
+        .select('id, patient_code, full_name, date_of_birth, sex, created_at')
+        .order('created_at', { ascending: false });
+
+    if (error) { alert('Could not load all patients.'); console.error(error); return; }
+
+    renderGroupedPatientList(el, data);
+}
+
+function renderGroupedPatientList(el, patients) {
+    if (!patients || patients.length === 0) { el.innerHTML = '<p style="color:#999;">No patients yet.</p>'; return; }
+
+    const groups = {};
+    patients.forEach(p => {
+        const dateKey = new Date(p.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' });
+        if (!groups[dateKey]) groups[dateKey] = [];
+        groups[dateKey].push(p);
+    });
+
+    let html = '';
+    for (const dateKey of Object.keys(groups)) {
+        html += `<h4 style="margin:16px 0 8px; color:#1565c0;">${dateKey}</h4>`;
+        html += groups[dateKey].map(p => `
+            <div class="patient-list-item" onclick="openPatientDetail('${p.id}')">
+                <div>
+                    <strong>${p.full_name}</strong> · ${p.sex || ''} · DOB ${p.date_of_birth || 'N/A'}
+                    <br><span style="color:#666; font-size:13px;">${p.patient_code}</span>
+                </div>
+                <span class="badge badge-blue">View →</span>
+            </div>
+        `).join('');
+    }
+    el.innerHTML = html;
+}
+
+function renderPatientList(el, patients) {
+    if (!patients || patients.length === 0) { el.innerHTML = '<p style="color:#999;">No patients yet.</p>'; return; }
+    el.innerHTML = patients.map(p => `
+        <div class="patient-list-item" onclick="openPatientDetail('${p.id}')">
+            <div>
+                <strong>${p.full_name}</strong> · ${p.sex || ''} · DOB ${p.date_of_birth || 'N/A'}
+                <br><span style="color:#666; font-size:13px;">${p.patient_code}</span>
+            </div>
+            <span class="badge badge-blue">View →</span>
+        </div>
+    `).join('');
+}
+
+function backToHome() {
+    document.getElementById('patientDetailView').classList.add('hidden');
+    document.getElementById('homeView').classList.remove('hidden');
+    loadRecentPatients();
+}
+
+/* =========================================================================
+   SEARCH
+   ========================================================================= */
+function openSearchModal() {
+    document.getElementById('searchQuery').value = '';
+    document.getElementById('searchResults').innerHTML = '';
+    hideSearchSuggestions();
+    openModal('searchModal');
+}
+
+/* =========================================================================
+   SEARCH SUGGESTIONS — dropdown of matching values already in the database,
+   so the person can pick an existing name/diagnosis/ICD code/hospital
+   instead of retyping it exactly
+   ========================================================================= */
+let searchSuggestTimer = null;
+
+function hideSearchSuggestions() {
+    const el = document.getElementById('searchSuggestions');
+    el.classList.add('hidden');
+    el.innerHTML = '';
+}
+
+function renderSearchSuggestions() {
+    const mode = document.getElementById('searchMode').value;
+    const query = document.getElementById('searchQuery').value.trim();
+    const el = document.getElementById('searchSuggestions');
+
+    if (!query || mode === 'id' || mode === 'contact') { hideSearchSuggestions(); return; }
+
+    clearTimeout(searchSuggestTimer);
+    searchSuggestTimer = setTimeout(async () => {
+        // Re-check the query hasn't changed while we were waiting/fetching
+        const currentQuery = document.getElementById('searchQuery').value.trim();
+        if (currentQuery !== query) return;
+
+        let suggestions = []; // { label, value }
+        try {
+            if (mode === 'name') {
+                const { data } = await supabaseClient.from('patients').select('full_name').ilike('full_name', `%${query}%`).limit(50);
+                suggestions = (data || []).map(r => ({ label: r.full_name, value: r.full_name }));
+            } else if (mode === 'diagnosis') {
+                const [textRes, codeRes] = await Promise.all([
+                    supabaseClient.from('diagnoses').select('diagnosis_text, icd_code').ilike('diagnosis_text', `%${query}%`).limit(50),
+                    supabaseClient.from('diagnoses').select('diagnosis_text, icd_code').ilike('icd_code', `%${query}%`).limit(50)
+                ]);
+                const data = [...(textRes.data || []), ...(codeRes.data || [])];
+                suggestions = data.map(r => ({
+                    label: r.icd_code ? `${r.icd_code} — ${r.diagnosis_text}` : r.diagnosis_text,
+                    value: r.diagnosis_text
+                }));
+            } else if (mode === 'hospital') {
+                const { data } = await supabaseClient.from('encounters').select('location').ilike('location', `%${query}%`).limit(50);
+                suggestions = (data || []).map(r => ({ label: r.location, value: r.location }));
+            }
+        } catch (err) {
+            console.error('Suggestion lookup failed:', err);
+            return;
+        }
+
+        // De-duplicate by label, keep the top 10
+        const seen = new Set();
+        const unique = [];
+        for (const s of suggestions) {
+            if (!s.label || seen.has(s.label)) continue;
+            seen.add(s.label);
+            unique.push(s);
+            if (unique.length >= 10) break;
+        }
+
+        if (unique.length === 0) {
+            hideSearchSuggestions();
+            return;
+        }
+
+        el.innerHTML = unique.map(s =>
+            `<div class="icd-item" onclick="selectSearchSuggestion(${JSON.stringify(s.value).replace(/"/g, '&quot;')})">${s.label}</div>`
+        ).join('');
+        el.classList.remove('hidden');
+    }, 250);
+}
+
+function selectSearchSuggestion(value) {
+    document.getElementById('searchQuery').value = value;
+    hideSearchSuggestions();
+    runSearch();
+}
+
+async function runSearch() {
+    const mode = document.getElementById('searchMode').value;
+    const query = document.getElementById('searchQuery').value.trim();
+    const resultsEl = document.getElementById('searchResults');
+    if (!query) return;
+
+    resultsEl.innerHTML = 'Searching…';
+
+    try {
+        let patients = [];
+
+        if (mode === 'name') {
+            const { data, error } = await supabaseClient.from('patients').select('*').ilike('full_name', `%${query}%`);
+            if (error) throw error;
+            patients = data;
+        } else if (mode === 'id') {
+            const { data, error } = await supabaseClient.from('patients').select('*').ilike('patient_code', `%${query}%`);
+            if (error) throw error;
+            patients = data;
+        } else if (mode === 'contact') {
+            const { data, error } = await supabaseClient.from('patients').select('*').ilike('contact_number', `%${query}%`);
+            if (error) throw error;
+            patients = data;
+        } else if (mode === 'diagnosis') {
+            const [textRes, codeRes] = await Promise.all([
+                supabaseClient.from('diagnoses').select('patient_id').ilike('diagnosis_text', `%${query}%`),
+                supabaseClient.from('diagnoses').select('patient_id').ilike('icd_code', `%${query}%`)
+            ]);
+            if (textRes.error) throw textRes.error;
+            if (codeRes.error) throw codeRes.error;
+            const patientIds = [...new Set([...(textRes.data || []), ...(codeRes.data || [])].map(d => d.patient_id))];
+            if (patientIds.length > 0) {
+                const { data, error } = await supabaseClient.from('patients').select('*').in('id', patientIds);
+                if (error) throw error;
+                patients = data;
+            }
+        } else if (mode === 'hospital') {
+            const { data: encMatches, error: encErr } = await supabaseClient.from('encounters').select('patient_id').ilike('location', `%${query}%`);
+            if (encErr) throw encErr;
+            const patientIds = [...new Set(encMatches.map(e => e.patient_id))];
+            if (patientIds.length > 0) {
+                const { data, error } = await supabaseClient.from('patients').select('*').in('id', patientIds);
+                if (error) throw error;
+                patients = data;
+            }
+        }
+
+        lastSearchResults = patients || [];
+        renderPatientList(resultsEl, patients);
+    } catch (err) {
+        resultsEl.innerHTML = '<p style="color:#c62828;">Search error.</p>';
+        console.error(err);
+    }
+}
+
+/* =========================================================================
+   PATIENT DETAIL VIEW
+   ========================================================================= */
+async function openPatientDetail(patientId) {
+    showLoading('Loading patient…');
+    try {
+        const { data: patient, error: pErr } = await supabaseClient.from('patients').select('*').eq('id', patientId).single();
+        if (pErr) throw pErr;
+        currentPatient = patient;
+
+        const { data: encounters, error: eErr } = await supabaseClient
+            .from('encounters').select('*').eq('patient_id', patientId).order('date_of_visit', { ascending: false });
+        if (eErr) throw eErr;
+
+        const { data: diagnoses, error: dErr } = await supabaseClient
+            .from('diagnoses').select('*').eq('patient_id', patientId);
+        if (dErr) throw dErr;
+
+        const { data: documents, error: docErr } = await supabaseClient
+            .from('documents').select('*').eq('patient_id', patientId).order('created_at', { ascending: false });
+        if (docErr) throw docErr;
+
+        const { data: medications, error: medErr } = await supabaseClient
+            .from('medications').select('*').eq('patient_id', patientId);
+        if (medErr) throw medErr;
+
+        currentPatientEncounters = encounters || [];
+        currentPatientDiagnoses = diagnoses || [];
+        currentPatientMedications = medications || [];
+
+        renderPatientDetail(patient, encounters, diagnoses, documents, medications);
+
+        document.getElementById('homeView').classList.add('hidden');
+        document.getElementById('patientDetailView').classList.remove('hidden');
+        closeModal('searchModal');
+        hideLoading();
+    } catch (err) {
+        hideLoading();
+        alert('Error loading patient: ' + (err.message || JSON.stringify(err)));
+        console.error(err);
+    }
+}
+
+function calculateAge(dob, referenceDate) {
+    if (!dob) return 'N/A';
+    const birth = new Date(dob);
+    const ref = referenceDate ? new Date(referenceDate) : new Date();
+    let days = Math.floor((ref - birth) / (1000 * 60 * 60 * 24));
+    if (days < 0) return 'N/A';
+    if (days < 31) return `${days} days`;
+    if (days < 365) return `${Math.floor(days / 30)} months`;
+    return `${Math.floor(days / 365)} years`;
+}
+
+function renderPatientDetail(patient, encounters, diagnoses, documents, medications) {
+    document.getElementById('detailPatientName').textContent = patient.full_name;
+    document.getElementById('detailPatientId').textContent = `Patient ID: ${patient.patient_code}`;
+
+    document.getElementById('detailDemographics').innerHTML = `
+        <div class="info-card"><p>Date of Registration</p><p>${patient.registration_date || 'N/A'}</p></div>
+        <div class="info-card"><p>Date of Birth</p><p>${patient.date_of_birth || 'N/A'}</p></div>
+        <div class="info-card"><p>Age (today)</p><p>${calculateAge(patient.date_of_birth)}</p></div>
+        <div class="info-card"><p>Sex</p><p>${patient.sex || 'N/A'}</p></div>
+        <div class="info-card"><p>Contact</p><p>${patient.contact_number || 'Not specified'}</p></div>
+        <div class="info-card"><p>Address</p><p>${patient.address || 'Not specified'}</p></div>
+        <div class="info-card"><p>Birth Weight</p><p>${patient.birth_weight_kg ? patient.birth_weight_kg + ' kg' : 'Not specified'}</p></div>
+        <div class="info-card"><p>Gestation</p><p>${patient.gestation_weeks ? patient.gestation_weeks + ' weeks' : 'Not specified'}</p></div>
+    `;
+
+    const encEl = document.getElementById('detailEncounters');
+    if (!encounters || encounters.length === 0) {
+        encEl.innerHTML = '<p style="color:#999;">No encounters yet.</p>';
+    } else {
+        encEl.innerHTML = encounters.map(enc => {
+            const encDiagnoses = (diagnoses || []).filter(d => d.encounter_id === enc.id);
+            const encMeds = (medications || []).filter(m => m.encounter_id === enc.id);
+            return `
+                <div class="doc-item" style="border-left:4px solid #1976d2; flex-direction:column; align-items:stretch;">
+                    <div style="width:100%;">
+                        <div class="flex-between" style="margin-bottom:8px;">
+                            <strong>${enc.patient_type} — ${enc.location}</strong>
+                            <span class="badge badge-blue">${enc.date_of_visit || 'No date'}${enc.date_of_discharge ? ' → ' + enc.date_of_discharge : ''}</span>
+                        </div>
+                        <p style="font-size:13px; color:#888; margin-bottom:6px;">Age at this encounter: ${calculateAge(patient.date_of_birth, enc.date_of_visit)}</p>
+                        ${enc.reason_for_admission ? `<p style="font-size:14px; margin-bottom:6px;"><strong>Reason:</strong> ${enc.reason_for_admission}</p>` : ''}
+                        <p style="font-size:14px; color:#555;">
+                            ${enc.ward ? 'Ward: ' + enc.ward + ' · ' : ''}
+                            ${enc.admission_type ? enc.admission_type + ' · ' : ''}
+                            ${enc.weight_kg ? enc.weight_kg + ' kg' : ''}
+                        </p>
+                        ${encDiagnoses.length > 0 ? '<p style="margin-top:8px;">' + encDiagnoses.map(d => `<span class="badge badge-green" style="margin-right:6px;">${d.icd_code ? d.icd_code + ' — ' : ''}${d.diagnosis_text}${d.notes ? ' (' + d.notes + ')' : ''}</span>`).join('') + '</p>' : ''}
+                        ${enc.surgical_intervention_html ? `<div style="margin-top:8px; font-size:14px;"><strong>Surgical Intervention(s):</strong><div style="background:#f9f9f9; padding:8px; border-radius:6px; margin-top:4px;">${enc.surgical_intervention_html}</div></div>` : ''}
+                        ${enc.consultation_notes ? `<div style="margin-top:8px; font-size:14px;"><strong>Consultation Notes:</strong><p style="margin-top:2px;">${enc.consultation_notes}</p></div>` : ''}
+                        ${(enc.investigations_haematology || enc.investigations_imaging || enc.investigations_pathology) ? `
+                            <div style="margin-top:8px; font-size:14px;"><strong>Investigations:</strong>
+                                ${enc.investigations_haematology ? `<p style="margin-top:2px;">Haem/Biochem: ${enc.investigations_haematology}</p>` : ''}
+                                ${enc.investigations_imaging ? `<p style="margin-top:2px;">Imaging: ${enc.investigations_imaging}</p>` : ''}
+                                ${enc.investigations_pathology ? `<p style="margin-top:2px;">Pathology: ${enc.investigations_pathology}</p>` : ''}
+                            </div>` : ''}
+                        ${encMeds.length > 0 ? `<div style="margin-top:8px; font-size:14px;"><strong>Medications:</strong> ${encMeds.map(m => `${m.drug_name}${m.dose ? ' ' + m.dose : ''}${m.frequency ? ' ' + m.frequency : ''}${m.route ? ' (' + m.route + ')' : ''}`).join(', ')}</div>` : ''}
+                        ${enc.follow_up_date ? `<p style="margin-top:8px; font-size:14px;"><strong>Follow-up:</strong> ${enc.follow_up_date}${enc.follow_up_instructions ? ' — ' + enc.follow_up_instructions : ''}</p>` : ''}
+                    </div>
+                    <div class="encounter-actions">
+                        <button class="btn btn-secondary" onclick="openEditEncounterModal('${enc.id}')">✏️ Edit</button>
+                        <label style="display:inline-flex; align-items:center; gap:6px; font-size:13px; margin-right:6px;">
+                            <input type="checkbox" id="sigCheck_${enc.id}"> Include signature
+                        </label>
+                        <button class="btn btn-info" onclick="generateDischargeSummaryPDF('${enc.id}')">📄 Discharge Summary PDF</button>
+                        <button class="btn btn-success" onclick="shareDischargeSummaryWhatsApp('${enc.id}')">📲 Send Summary via WhatsApp</button>
+                        ${enc.follow_up_date ? `<button class="btn btn-success" onclick="sendFollowUpSms('${enc.id}')">📱 Send Follow-up SMS</button>` : ''}
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    const docEl = document.getElementById('detailDocuments');
+    if (!documents || documents.length === 0) {
+        docEl.innerHTML = '<p style="color:#999;">No documents uploaded yet.</p>';
+    } else {
+        docEl.innerHTML = documents.map(d => `
+            <div class="doc-item">
+                <span><strong>${d.document_type || 'Document'}</strong> — ${d.document_date || new Date(d.created_at).toLocaleDateString()}</span>
+                ${d.drive_view_link ? `<a href="${d.drive_view_link}" target="_blank">Open in Drive →</a>` : ''}
+            </div>
+        `).join('');
+    }
+}
+
+/* =========================================================================
+   NEW / EDIT ENCOUNTER (for an existing patient)
+   ========================================================================= */
+function resetEncounterForm() {
+    newEncounterDiagnoses = [];
+    newEncounterPhotos = [];
+    newEncounterMeds = [];
+    ['ne_visitnum','ne_ward','ne_visitdate','ne_dischargedate','ne_weight','ne_reason','ne_icdsearch','ne_freetext','ne_inv_haem','ne_inv_imaging','ne_inv_path','ne_followupdate','ne_followupinstr','ne_consultnotes']
+        .forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+    document.getElementById('ne_admtype').value = '';
+    document.getElementById('ne_doctype').value = '';
+    document.getElementById('ne_photoRow').innerHTML = '';
+    resetSurgicalBlocks('ne');
+    renderDiagnosisList('ne');
+    renderMedRows('ne');
+}
+
+function openNewEncounterModal() {
+    if (!currentPatient) return;
+    ensureDriveToken();
+    editingEncounterId = null;
+    resetEncounterForm();
+    document.getElementById('ne_modalTitle').textContent = 'New Encounter';
+    document.getElementById('ne_patientLabel').textContent = `${currentPatient.full_name} — ${currentPatient.patient_code}`;
+    openModal('newEncounterModal');
+}
+
+async function openEditEncounterModal(encounterId) {
+    if (!currentPatient) return;
+    ensureDriveToken();
+    showLoading('Loading encounter…');
+    try {
+        const { data: enc, error: encErr } = await supabaseClient.from('encounters').select('*').eq('id', encounterId).single();
+        if (encErr) throw encErr;
+        const { data: diagnoses, error: dErr } = await supabaseClient.from('diagnoses').select('*').eq('encounter_id', encounterId);
+        if (dErr) throw dErr;
+        const { data: meds, error: mErr } = await supabaseClient.from('medications').select('*').eq('encounter_id', encounterId);
+        if (mErr) throw mErr;
+
+        editingEncounterId = encounterId;
+        resetEncounterForm();
+        document.getElementById('ne_modalTitle').textContent = 'Edit Encounter';
+        document.getElementById('ne_patientLabel').textContent = `${currentPatient.full_name} — ${currentPatient.patient_code}`;
+
+        document.getElementById('ne_location').value = enc.location || 'SBSCH';
+        document.getElementById('ne_patienttype').value = enc.patient_type || 'Outpatient';
+        document.getElementById('ne_visitnum').value = enc.visit_or_admission_number || '';
+        document.getElementById('ne_ward').value = enc.ward || '';
+        document.getElementById('ne_admtype').value = enc.admission_type || '';
+        document.getElementById('ne_visitdate').value = enc.date_of_visit || '';
+        document.getElementById('ne_dischargedate').value = enc.date_of_discharge || '';
+        document.getElementById('ne_weight').value = enc.weight_kg || '';
+        document.getElementById('ne_reason').value = enc.reason_for_admission || '';
+        loadSurgicalBlocks('ne', enc.surgical_intervention_html);
+        document.getElementById('ne_consultnotes').value = enc.consultation_notes || '';
+        document.getElementById('ne_inv_haem').value = enc.investigations_haematology || '';
+        document.getElementById('ne_inv_imaging').value = enc.investigations_imaging || '';
+        document.getElementById('ne_inv_path').value = enc.investigations_pathology || '';
+        document.getElementById('ne_followupdate').value = enc.follow_up_date || '';
+        document.getElementById('ne_followupinstr').value = enc.follow_up_instructions || '';
+
+        newEncounterDiagnoses = (diagnoses || []).map(d => ({ icd_code: d.icd_code, diagnosis_text: d.diagnosis_text, notes: d.notes || '' }));
+        renderDiagnosisList('ne');
+        newEncounterMeds = (meds || []).map(m => ({ drug_name: m.drug_name, dose: m.dose, frequency: m.frequency, duration: m.duration, route: m.route }));
+        renderMedRows('ne');
+
+        hideLoading();
+        openModal('newEncounterModal');
+    } catch (err) {
+        hideLoading();
+        alert('Error loading encounter: ' + (err.message || JSON.stringify(err)));
+        console.error(err);
+    }
+}
+
+async function saveNewEncounter() {
+    if (!currentPatient) return;
+    showLoading(editingEncounterId ? 'Updating encounter…' : 'Saving encounter…');
+    try {
+        const encounterData = {
+            patient_id: currentPatient.id,
+            location: document.getElementById('ne_location').value,
+            patient_type: document.getElementById('ne_patienttype').value,
+            visit_or_admission_number: document.getElementById('ne_visitnum').value || null,
+            ward: document.getElementById('ne_ward').value || null,
+            admission_type: document.getElementById('ne_admtype').value || null,
+            date_of_visit: document.getElementById('ne_visitdate').value || null,
+            date_of_discharge: document.getElementById('ne_dischargedate').value || null,
+            weight_kg: parseFloat(document.getElementById('ne_weight').value) || null,
+            reason_for_admission: document.getElementById('ne_reason').value || null,
+            surgical_intervention_html: getSurgicalHtml('ne'),
+            consultation_notes: document.getElementById('ne_consultnotes').value || null,
+            investigations_haematology: document.getElementById('ne_inv_haem').value || null,
+            investigations_imaging: document.getElementById('ne_inv_imaging').value || null,
+            investigations_pathology: document.getElementById('ne_inv_path').value || null,
+            follow_up_date: document.getElementById('ne_followupdate').value || null,
+            follow_up_instructions: document.getElementById('ne_followupinstr').value || null,
+            created_by: currentUser.email
+        };
+
+        let encounterId;
+        if (editingEncounterId) {
+            encounterId = editingEncounterId;
+            const { error: updErr } = await supabaseClient.from('encounters').update(encounterData).eq('id', encounterId);
+            if (updErr) throw updErr;
+            // Simplest safe approach for edits: replace diagnoses & medications with current lists
+            await supabaseClient.from('diagnoses').delete().eq('encounter_id', encounterId);
+            await supabaseClient.from('medications').delete().eq('encounter_id', encounterId);
+        } else {
+            const { data: encounterRow, error: encErr } = await supabaseClient.from('encounters').insert(encounterData).select().single();
+            if (encErr) throw encErr;
+            encounterId = encounterRow.id;
+        }
+
+        if (newEncounterDiagnoses.length > 0) {
+            const diagRows = newEncounterDiagnoses.map(d => ({
+                encounter_id: encounterId, patient_id: currentPatient.id, icd_code: d.icd_code, diagnosis_text: d.diagnosis_text, notes: d.notes || null
+            }));
+            const { error: diagErr } = await supabaseClient.from('diagnoses').insert(diagRows);
+            if (diagErr) throw diagErr;
+        }
+
+        const validMeds = newEncounterMeds.filter(m => m.drug_name && m.drug_name.trim());
+        if (validMeds.length > 0) {
+            const medRows = validMeds.map(m => ({
+                encounter_id: encounterId, patient_id: currentPatient.id,
+                drug_name: m.drug_name, dose: m.dose || null, frequency: m.frequency || null,
+                duration: m.duration || null, route: m.route || null
+            }));
+            const { error: medErr } = await supabaseClient.from('medications').insert(medRows);
+            if (medErr) throw medErr;
+        }
+
+        if (newEncounterPhotos.length > 0) {
+            const docRows = newEncounterPhotos.map(p => ({
+                patient_id: currentPatient.id, encounter_id: encounterId, document_type: p.docType,
+                drive_file_id: p.driveFileId, drive_view_link: p.driveViewLink, uploaded_by: currentUser.email
+            }));
+            const { error: docErr } = await supabaseClient.from('documents').insert(docRows);
+            if (docErr) throw docErr;
+        }
+
+        editingEncounterId = null;
+        hideLoading();
+        closeModal('newEncounterModal');
+        openPatientDetail(currentPatient.id);
+    } catch (err) {
+        hideLoading();
+        alert('Error saving encounter: ' + (err.message || JSON.stringify(err)));
+        console.error(err);
+    }
+}
+
+/* =========================================================================
+   FOLLOW-UP SMS — opens the phone's own SMS app pre-filled (sent from the
+   user's own number with one tap; true silent automated sending isn't
+   possible from a browser app without a paid SMS gateway service)
+   ========================================================================= */
+function sendFollowUpSms(encounterId) {
+    if (!currentPatient) return;
+    const enc = currentPatientEncounters.find(e => e.id === encounterId);
+    if (!enc) return;
+    if (!currentPatient.contact_number) { alert('This patient has no contact number on file.'); return; }
+
+    const message = `Dear parent/guardian of ${currentPatient.full_name}, please bring your child for a follow-up visit at ${HOSPITAL_NAME} on ${enc.follow_up_date}.${enc.follow_up_instructions ? ' ' + enc.follow_up_instructions : ''} - ${PROVIDER_NAME}`;
+    const number = currentPatient.contact_number.replace(/\s+/g, '');
+    // sms: URI works on mobile browsers to open the native messaging app pre-filled
+    const smsUrl = `sms:${number}?body=${encodeURIComponent(message)}`;
+    window.location.href = smsUrl;
+}
+
+// Converts a locally-formatted Sri Lankan number (e.g. 0771234567) into the
+// international format WhatsApp's click-to-chat link requires (94771234567).
+// Numbers already in international format are passed through unchanged.
+function formatNumberForWhatsApp(rawNumber) {
+    let n = rawNumber.replace(/[\s\-()]/g, '');
+    if (n.startsWith('+')) n = n.slice(1);
+    if (n.startsWith('0')) n = '94' + n.slice(1);
+    else if (!n.startsWith('94')) n = '94' + n; // assume Sri Lanka if no country code given
+    return n;
+}
+
+/* =========================================================================
+   HELPERS FOR PDF GENERATION
+   ========================================================================= */
+function stripHtml(html) {
+    if (!html) return '';
+    const tmp = document.createElement('div');
+    tmp.innerHTML = html
+        .replace(/<hr[^>]*>/gi, '\n\n--- Next intervention ---\n\n')
+        .replace(/<div[^>]*>/gi, '\n')
+        .replace(/<br\s*\/?>/gi, '\n');
+    return (tmp.textContent || tmp.innerText || '').trim();
+}
+
+let cachedLogoDataUrl = null;
+
+function loadLogoDataUrl() {
+    if (cachedLogoDataUrl) return Promise.resolve(cachedLogoDataUrl);
+    return new Promise((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = function () {
+            try {
+                const canvas = document.createElement('canvas');
+                canvas.width = img.width; canvas.height = img.height;
+                canvas.getContext('2d').drawImage(img, 0, 0);
+                cachedLogoDataUrl = canvas.toDataURL('image/png');
+                resolve(cachedLogoDataUrl);
+            } catch (e) { resolve(null); }
+        };
+        img.onerror = function () { resolve(null); };
+        img.src = LOGO_PATH;
+    });
+}
+
+let cachedSignatureDataUrl = null;
+
+function loadSignatureDataUrl() {
+    if (cachedSignatureDataUrl) return Promise.resolve(cachedSignatureDataUrl);
+    return new Promise((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = function () {
+            try {
+                const canvas = document.createElement('canvas');
+                canvas.width = img.width; canvas.height = img.height;
+                canvas.getContext('2d').drawImage(img, 0, 0);
+                cachedSignatureDataUrl = canvas.toDataURL('image/png');
+                resolve(cachedSignatureDataUrl);
+            } catch (e) { resolve(null); }
+        };
+        img.onerror = function () { resolve(null); };
+        img.src = SIGNATURE_PATH;
+    });
+}
+
+/* =========================================================================
+   DISCHARGE SUMMARY PDF
+   ========================================================================= */
+function buildDischargeSummaryDocCore(encounterId, logoDataUrl, includeSignature, signatureDataUrl) {
+    if (!currentPatient) return null;
+    const enc = currentPatientEncounters.find(e => e.id === encounterId);
+    if (!enc) throw new Error('Encounter not found');
+    const encDiagnoses = currentPatientDiagnoses.filter(d => d.encounter_id === encounterId);
+    const encMeds = currentPatientMedications.filter(m => m.encounter_id === encounterId);
+    const p = currentPatient;
+
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const margin = 15;
+    let y = 15;
+
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(14);
+    doc.text(enc.location ? expandLocationName(enc.location) : HOSPITAL_NAME, pageWidth / 2, y + 8, { align: 'center' });
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(11);
+    doc.text('Discharge Summary', pageWidth / 2, y + 16, { align: 'center' });
+    y += 30;
+
+    doc.setDrawColor(180); doc.line(margin, y, pageWidth - margin, y);
+    y += 8;
+
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(11);
+    doc.text('Patient Details', margin, y); y += 6;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+    const demoLines = [
+        `Name: ${p.full_name}     Admission No: ${enc.visit_or_admission_number || 'N/A'}`,
+        `Date of Birth: ${p.date_of_birth || 'N/A'}     Age: ${calculateAge(p.date_of_birth)}     Sex: ${p.sex || 'N/A'}`,
+        `Contact: ${p.contact_number || 'N/A'}     Patient Type: ${enc.patient_type || 'N/A'}`
+    ];
+    demoLines.forEach(line => { doc.text(line, margin, y); y += 5.5; });
+    y += 3;
+
+    doc.setFont('helvetica', 'bold'); doc.text('Admission / Discharge', margin, y); y += 6;
+    doc.setFont('helvetica', 'normal');
+    doc.text(`Admitted: ${enc.date_of_visit || 'N/A'}     Discharged: ${enc.date_of_discharge || 'N/A'}     Ward: ${enc.ward || 'N/A'}`, margin, y);
+    y += 8;
+
+    if (enc.reason_for_admission) {
+        doc.setFont('helvetica', 'bold'); doc.text('Reason for Admission', margin, y); y += 6;
+        doc.setFont('helvetica', 'normal');
+        y = addWrappedText(doc, enc.reason_for_admission, margin, y, pageWidth - margin * 2);
+        y += 4;
+    }
+
+    if (encDiagnoses.length > 0) {
+        doc.setFont('helvetica', 'bold'); doc.text('Diagnoses', margin, y); y += 6;
+        doc.setFont('helvetica', 'normal');
+        encDiagnoses.forEach(d => {
+            y = addWrappedText(doc, `• ${d.icd_code ? d.icd_code + ' — ' : ''}${d.diagnosis_text}${d.notes ? ' (' + d.notes + ')' : ''}`, margin, y, pageWidth - margin * 2);
+        });
+        y += 4;
+    }
+
+    if (enc.surgical_intervention_html) {
+        doc.setFont('helvetica', 'bold'); doc.text('Surgical Intervention(s)', margin, y); y += 6;
+        doc.setFont('helvetica', 'normal');
+        y = addWrappedText(doc, stripHtml(enc.surgical_intervention_html), margin, y, pageWidth - margin * 2);
+        y += 4;
+    }
+
+    if (enc.consultation_notes) {
+        if (y > 260) { doc.addPage(); y = 15; }
+        doc.setFont('helvetica', 'bold'); doc.text('Consultation Notes', margin, y); y += 6;
+        doc.setFont('helvetica', 'normal');
+        y = addWrappedText(doc, enc.consultation_notes, margin, y, pageWidth - margin * 2);
+        y += 4;
+    }
+
+    const invBlocks = [
+        ['Haematological / Biochemical Investigations', enc.investigations_haematology],
+        ['Imaging Investigations', enc.investigations_imaging],
+        ['Pathological Investigations', enc.investigations_pathology]
+    ];
+    invBlocks.forEach(([label, val]) => {
+        if (!val) return;
+        if (y > 260) { doc.addPage(); y = 15; }
+        doc.setFont('helvetica', 'bold'); doc.text(label, margin, y); y += 6;
+        doc.setFont('helvetica', 'normal');
+        y = addWrappedText(doc, val, margin, y, pageWidth - margin * 2);
+        y += 4;
+    });
+
+    if (encMeds.length > 0) {
+        if (y > 250) { doc.addPage(); y = 15; }
+        doc.setFont('helvetica', 'bold'); doc.text('Medications', margin, y); y += 6;
+        doc.setFont('helvetica', 'normal');
+        encMeds.forEach(m => {
+            const line = `• ${m.drug_name}${m.dose ? '  ' + m.dose : ''}${m.frequency ? '  ' + m.frequency : ''}${m.duration ? '  for ' + m.duration : ''}${m.route ? '  (' + m.route + ')' : ''}`;
+            y = addWrappedText(doc, line, margin, y, pageWidth - margin * 2);
+        });
+        y += 4;
+    }
+
+    if (enc.follow_up_date || enc.follow_up_instructions) {
+        if (y > 260) { doc.addPage(); y = 15; }
+        doc.setFont('helvetica', 'bold'); doc.text('Follow-up', margin, y); y += 6;
+        doc.setFont('helvetica', 'normal');
+        y = addWrappedText(doc, `Date: ${enc.follow_up_date || 'N/A'}     Instructions: ${enc.follow_up_instructions || 'N/A'}`, margin, y, pageWidth - margin * 2);
+        y += 6;
+    }
+
+    if (y > 250) { doc.addPage(); y = 15; }
+    y += 10;
+    doc.setDrawColor(180); doc.line(margin, y, pageWidth - margin, y); y += 8;
+    if (includeSignature && signatureDataUrl) {
+        doc.addImage(signatureDataUrl, 'PNG', margin, y, 45, 22);
+        y += 24;
+    }
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(11);
+    doc.text(`${PROVIDER_NAME} ${PROVIDER_CREDENTIALS}`, margin, y); y += 5.5;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+    doc.text(PROVIDER_SPECIALTY + ' (Principal Care Provider)', margin, y); y += 5.5;
+    doc.text(PROVIDER_LICENSE, margin, y);
+
+    const filename = `${p.patient_code}_Discharge_Summary_${enc.date_of_discharge || 'draft'}.pdf`;
+    return { doc, filename };
+}
+
+// Async wrapper used by the normal "Download PDF" button — loads/caches the logo (and
+// signature, if requested) first. Timing doesn't matter here since a plain download
+// has no special permission requirement.
+async function buildDischargeSummaryDoc(encounterId, includeSignature) {
+    const logoDataUrl = await loadLogoDataUrl();
+    const signatureDataUrl = includeSignature ? await loadSignatureDataUrl() : null;
+    return buildDischargeSummaryDocCore(encounterId, logoDataUrl, includeSignature, signatureDataUrl);
+}
+
+async function generateDischargeSummaryPDF(encounterId) {
+    showLoading('Generating discharge summary…');
+    try {
+        const checkboxEl = document.getElementById('sigCheck_' + encounterId);
+        const includeSignature = checkboxEl ? checkboxEl.checked : false;
+        const result = await buildDischargeSummaryDoc(encounterId, includeSignature);
+        if (!result) { hideLoading(); return; }
+        result.doc.save(result.filename);
+        hideLoading();
+    } catch (err) {
+        hideLoading();
+        alert('Error generating discharge summary: ' + (err.message || JSON.stringify(err)));
+        console.error(err);
+    }
+}
+
+/* =========================================================================
+   SEND DISCHARGE SUMMARY VIA WHATSAPP AS TEXT — opens WhatsApp with the
+   summary pre-filled as a message (no file/logo involved, so no share-API
+   permission issues). Opens a chat with the patient's own contact number;
+   you review and tap send yourself.
+   ========================================================================= */
+function shareDischargeSummaryWhatsApp(encounterId) {
+    if (!currentPatient) return;
+    if (!currentPatient.contact_number) { alert('This patient has no contact number on file.'); return; }
+
+    const enc = currentPatientEncounters.find(e => e.id === encounterId);
+    if (!enc) { alert('Encounter not found.'); return; }
+    const encDiagnoses = currentPatientDiagnoses.filter(d => d.encounter_id === encounterId);
+    const encMeds = currentPatientMedications.filter(m => m.encounter_id === encounterId);
+    const p = currentPatient;
+
+    const lines = [];
+    lines.push(`*${enc.location ? expandLocationName(enc.location) : HOSPITAL_NAME}*`);
+    lines.push(`*Discharge Summary*`);
+    lines.push('');
+    lines.push(`Patient: ${p.full_name}     Admission No: ${enc.visit_or_admission_number || 'N/A'}`);
+    lines.push(`DOB: ${p.date_of_birth || 'N/A'}   Sex: ${p.sex || 'N/A'}`);
+    lines.push(`Admitted: ${enc.date_of_visit || 'N/A'}   Discharged: ${enc.date_of_discharge || 'N/A'}`);
+    if (enc.reason_for_admission) lines.push(`Reason: ${enc.reason_for_admission}`);
+    if (encDiagnoses.length > 0) {
+        lines.push(`Diagnoses: ${encDiagnoses.map(d => `${d.icd_code ? d.icd_code + ' - ' : ''}${d.diagnosis_text}${d.notes ? ' (' + d.notes + ')' : ''}`).join('; ')}`);
+    }
+    if (enc.surgical_intervention_html) {
+        lines.push(`Surgical Intervention(s): ${stripHtml(enc.surgical_intervention_html)}`);
+    }
+    if (enc.consultation_notes) lines.push(`Consultation Notes: ${enc.consultation_notes}`);
+    if (enc.investigations_haematology) lines.push(`Investigations (Haem/Biochem): ${enc.investigations_haematology}`);
+    if (enc.investigations_imaging) lines.push(`Investigations (Imaging): ${enc.investigations_imaging}`);
+    if (enc.investigations_pathology) lines.push(`Investigations (Pathology): ${enc.investigations_pathology}`);
+    if (encMeds.length > 0) {
+        lines.push(`Medications: ${encMeds.map(m => `${m.drug_name}${m.dose ? ' ' + m.dose : ''}${m.frequency ? ' ' + m.frequency : ''}`).join('; ')}`);
+    }
+    if (enc.follow_up_date || enc.follow_up_instructions) {
+        lines.push(`Follow-up: ${enc.follow_up_date || 'N/A'}${enc.follow_up_instructions ? ' - ' + enc.follow_up_instructions : ''}`);
+    }
+    lines.push('');
+    lines.push(`${PROVIDER_NAME} ${PROVIDER_CREDENTIALS}`);
+    lines.push(`${PROVIDER_SPECIALTY} (Principal Care Provider)`);
+
+    const message = lines.join('\n');
+    const number = formatNumberForWhatsApp(currentPatient.contact_number);
+    const waUrl = `https://wa.me/${number}?text=${encodeURIComponent(message)}`;
+    window.open(waUrl, '_blank');
+}
+
+function addWrappedText(doc, text, x, y, maxWidth) {
+    const lines = doc.splitTextToSize(text || '', maxWidth);
+    lines.forEach(line => {
+        if (y > 275) { doc.addPage(); y = 15; }
+        doc.text(line, x, y);
+        y += 5.5;
+    });
+    return y;
+}
+
+/* =========================================================================
+   PATIENT ID CARD PDF
+   ========================================================================= */
+async function generateIdCardPDF() {
+    if (!currentPatient) return;
+    showLoading('Generating ID card…');
+    try {
+        const { jsPDF } = window.jspdf;
+        // Credit-card size, landscape
+        const doc = new jsPDF({ unit: 'mm', format: [85.6, 54] });
+        const logoDataUrl = await loadLogoDataUrl();
+        if (logoDataUrl) doc.addImage(logoDataUrl, 'PNG', 4, 4, 14, 14);
+
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(8);
+        doc.text('SBSCH - Kandy', 20, 8);
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(6);
+        doc.text('Patient Identification Card', 20, 12);
+
+        doc.setDrawColor(200); doc.line(4, 20, 81.6, 20);
+
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(11);
+        doc.text(currentPatient.full_name, 6, 30);
+
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
+        doc.text(`EHR No: ${currentPatient.patient_code}`, 6, 37);
+        doc.text(`DOB: ${currentPatient.date_of_birth || 'N/A'}     Sex: ${currentPatient.sex || 'N/A'}`, 6, 43);
+
+        doc.setFontSize(6); doc.setTextColor(120);
+        doc.text('Please bring this card to every visit.', 6, 50);
+
+        doc.save(`${currentPatient.patient_code}_ID_Card.pdf`);
+        hideLoading();
+    } catch (err) {
+        hideLoading();
+        alert('Error generating ID card: ' + (err.message || JSON.stringify(err)));
+        console.error(err);
+    }
+}
+
+/* =========================================================================
+   DELETE PATIENT (for duplicate records)
+   ========================================================================= */
+/* =========================================================================
+   EDIT PATIENT DETAILS (demographics, including contact number, after
+   initial registration)
+   ========================================================================= */
+function openEditPatientModal() {
+    if (!currentPatient) return;
+    document.getElementById('ep_patientCode').textContent = currentPatient.patient_code;
+    document.getElementById('ep_regdate').value = currentPatient.registration_date || '';
+    document.getElementById('ep_name').value = currentPatient.full_name || '';
+    document.getElementById('ep_dob').value = currentPatient.date_of_birth || '';
+    document.getElementById('ep_sex').value = currentPatient.sex || '';
+    document.getElementById('ep_contact').value = currentPatient.contact_number || '';
+    document.getElementById('ep_address').value = currentPatient.address || '';
+    document.getElementById('ep_birthweight').value = currentPatient.birth_weight_kg || '';
+    document.getElementById('ep_gestation').value = currentPatient.gestation_weeks || '';
+    openModal('editPatientModal');
+}
+
+async function saveEditPatient() {
+    if (!currentPatient) return;
+    const name = document.getElementById('ep_name').value.trim();
+    if (!name) { alert('Please enter the patient name.'); return; }
+
+    showLoading('Updating patient details…');
+    try {
+        const { error } = await supabaseClient.from('patients').update({
+            full_name: name,
+            registration_date: document.getElementById('ep_regdate').value || null,
+            date_of_birth: document.getElementById('ep_dob').value || null,
+            sex: document.getElementById('ep_sex').value || null,
+            contact_number: document.getElementById('ep_contact').value || null,
+            address: document.getElementById('ep_address').value || null,
+            birth_weight_kg: parseFloat(document.getElementById('ep_birthweight').value) || null,
+            gestation_weeks: parseFloat(document.getElementById('ep_gestation').value) || null
+        }).eq('id', currentPatient.id);
+
+        if (error) throw error;
+
+        hideLoading();
+        closeModal('editPatientModal');
+        openPatientDetail(currentPatient.id);
+    } catch (err) {
+        hideLoading();
+        alert('Error updating patient: ' + (err.message || JSON.stringify(err)));
+        console.error(err);
+    }
+}
+
+async function deleteCurrentPatient() {
+    if (!currentPatient) return;
+    const confirm1 = confirm(`Delete patient "${currentPatient.full_name}" (${currentPatient.patient_code})?\n\nThis permanently removes their demographics, encounters, diagnoses, medications, and document links. This cannot be undone.`);
+    if (!confirm1) return;
+    const confirm2 = prompt(`To confirm deletion, type the patient's ID exactly: ${currentPatient.patient_code}`);
+    if (confirm2 !== currentPatient.patient_code) { alert('Patient ID did not match — deletion cancelled.'); return; }
+
+    showLoading('Deleting patient…');
+    try {
+        const { error } = await supabaseClient.from('patients').delete().eq('id', currentPatient.id);
+        if (error) throw error;
+        hideLoading();
+        currentPatient = null;
+        backToHome();
+    } catch (err) {
+        hideLoading();
+        alert('Error deleting patient: ' + (err.message || JSON.stringify(err)));
+        console.error(err);
+    }
+}
+
+/* =========================================================================
+   EXCEL EXPORT (research data export from search results)
+   ========================================================================= */
+async function buildAndDownloadExcel(patients, statusEl, filenamePrefix) {
+    statusEl.textContent = `Building export for ${patients.length} patient(s)…`;
+    showLoading('Building Excel export…');
+    try {
+        const rows = [];
+        for (const patient of patients) {
+            const { data: encounters } = await supabaseClient.from('encounters').select('*').eq('patient_id', patient.id);
+            const { data: diagnoses } = await supabaseClient.from('diagnoses').select('*').eq('patient_id', patient.id);
+            const { data: medications } = await supabaseClient.from('medications').select('*').eq('patient_id', patient.id);
+
+            const encList = (encounters && encounters.length > 0) ? encounters : [null];
+            for (const enc of encList) {
+                const encId = enc ? enc.id : null;
+                const encDiagnoses = (diagnoses || []).filter(d => d.encounter_id === encId);
+                const encMeds = (medications || []).filter(m => m.encounter_id === encId);
+
+                rows.push({
+                    'Patient ID': patient.patient_code,
+                    'Full Name': patient.full_name,
+                    'Date of Registration': patient.registration_date || '',
+                    'Date of Birth': patient.date_of_birth || '',
+                    'Age (today)': calculateAge(patient.date_of_birth),
+                    'Age at Encounter': enc ? calculateAge(patient.date_of_birth, enc.date_of_visit) : '',
+                    'Sex': patient.sex || '',
+                    'Contact': patient.contact_number || '',
+                    'Address': patient.address || '',
+                    'Birth Weight (kg)': patient.birth_weight_kg || '',
+                    'Gestation (weeks)': patient.gestation_weeks || '',
+                    'Hospital/Location': enc ? enc.location || '' : '',
+                    'Patient Type': enc ? enc.patient_type || '' : '',
+                    'Ward': enc ? enc.ward || '' : '',
+                    'Admission Type': enc ? enc.admission_type || '' : '',
+                    'Date of Admission/Visit': enc ? enc.date_of_visit || '' : '',
+                    'Date of Discharge': enc ? enc.date_of_discharge || '' : '',
+                    'Reason for Admission': enc ? enc.reason_for_admission || '' : '',
+                    'Diagnoses (ICD / Text)': encDiagnoses.map(d => `${d.icd_code ? d.icd_code + ' - ' : ''}${d.diagnosis_text}${d.notes ? ' (' + d.notes + ')' : ''}`).join(' | '),
+                    'Surgical Intervention(s)': enc ? stripHtml(enc.surgical_intervention_html) : '',
+                    'Consultation Notes': enc ? enc.consultation_notes || '' : '',
+                    'Investigations - Haem/Biochem': enc ? enc.investigations_haematology || '' : '',
+                    'Investigations - Imaging': enc ? enc.investigations_imaging || '' : '',
+                    'Investigations - Pathology': enc ? enc.investigations_pathology || '' : '',
+                    'Medications': encMeds.map(m => `${m.drug_name}${m.dose ? ' ' + m.dose : ''}${m.frequency ? ' ' + m.frequency : ''}`).join(' | '),
+                    'Follow-up Date': enc ? enc.follow_up_date || '' : '',
+                    'Follow-up Instructions': enc ? enc.follow_up_instructions || '' : ''
+                });
+            }
+        }
+
+        const ws = XLSX.utils.json_to_sheet(rows);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Export');
+        const stamp = new Date().toISOString().slice(0, 10);
+        XLSX.writeFile(wb, `${filenamePrefix}_${stamp}.xlsx`);
+
+        statusEl.textContent = `Exported ${rows.length} row(s) from ${patients.length} patient(s).`;
+        hideLoading();
+    } catch (err) {
+        hideLoading();
+        statusEl.textContent = 'Export failed — see console for details.';
+        console.error(err);
+    }
+}
+
+async function exportSearchResultsToExcel() {
+    const statusEl = document.getElementById('exportStatus');
+    if (!lastSearchResults || lastSearchResults.length === 0) {
+        statusEl.textContent = 'Run a search first, then export the results.';
+        return;
+    }
+    await buildAndDownloadExcel(lastSearchResults, statusEl, 'SBSCH_Search_Export');
+}
+
+async function exportAllPatientsToExcel() {
+    const statusEl = document.getElementById('exportStatus');
+    statusEl.textContent = 'Loading all patients…';
+    showLoading('Loading all patients…');
+    try {
+        const { data: allPatients, error } = await supabaseClient.from('patients').select('*');
+        if (error) throw error;
+        hideLoading();
+        if (!allPatients || allPatients.length === 0) {
+            statusEl.textContent = 'No patients found in the database.';
+            return;
+        }
+        await buildAndDownloadExcel(allPatients, statusEl, 'SBSCH_ALL_Patients_Export');
+    } catch (err) {
+        hideLoading();
+        statusEl.textContent = 'Export failed — see console for details.';
+        console.error(err);
+    }
+}
+</script>
+</body>
+</html>

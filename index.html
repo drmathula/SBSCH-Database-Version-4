@@ -187,6 +187,7 @@ function expandLocationName(location) {
                 Sign in with Google
             </button>
             <p id="signinError" class="alert alert-error hidden" style="margin-top:20px; text-align:left;"></p>
+            <p style="color:#999; font-size:12px; margin-top:20px;">Access is limited to approved hospital staff.</p>
         </div>
     </div>
 
@@ -198,7 +199,14 @@ function expandLocationName(location) {
                 <img id="userAvatar" src="" alt="">
                 <span id="userName"></span>
             </div>
-            <button class="btn btn-secondary" onclick="signOut()">Sign out</button>
+            <div class="btn-group">
+                <button id="driveBtn" class="btn btn-secondary" onclick="connectDrive()" title="Needed only for uploading photos/PDFs">🔗 Connect Google Drive</button>
+                <button id="manageUsersBtn" class="btn btn-purple hidden" onclick="openManageUsers()">👥 Manage Users</button>
+                <button class="btn btn-secondary" onclick="signOut()">Sign out</button>
+            </div>
+        </div>
+        <div id="testBanner" class="alert alert-info hidden" style="text-align:center; font-weight:600;">
+            🧪 TEST VERSION — uses the real patient database. Please use the normal link for routine work.
         </div>
 
         <div class="header">
@@ -565,6 +573,31 @@ function expandLocationName(location) {
     </div>
 </div>
 
+<!-- ============ MANAGE USERS MODAL (admin only) ============ -->
+<div id="manageUsersModal" class="modal">
+    <div class="modal-content">
+        <h2 style="margin-bottom:10px;">Manage Users</h2>
+        <p style="color:#666; font-size:14px; margin-bottom:20px;">
+            Only people on this list can open or enter patient records. Add the exact Google account
+            email they sign in with.
+        </p>
+        <div class="diagnosis-input-group">
+            <div class="form-group" style="margin-bottom:0;"><label>Google email</label><input class="form-control" id="mu_email" type="email" placeholder="doctor@gmail.com"></div>
+            <div class="form-group" style="margin-bottom:0;"><label>Name (optional)</label><input class="form-control" id="mu_name" placeholder="Dr ..."></div>
+            <button class="btn btn-success" onclick="addAllowedUser()">➕ Add</button>
+        </div>
+        <p id="mu_status" style="font-size:13px; margin-bottom:15px;"></p>
+        <div class="alert alert-info" style="font-size:13px;">
+            While the Google sign-in app is in <strong>Testing</strong> mode, also add each new person as a
+            <strong>Test user</strong> in Google Cloud Console (Google Auth Platform → Audience).
+        </div>
+        <div id="mu_list">Loading…</div>
+        <div class="btn-group" style="margin-top:20px;">
+            <button class="btn btn-secondary" onclick="closeModal('manageUsersModal')">Close</button>
+        </div>
+    </div>
+</div>
+
 <!-- ============ OP NOTE FINDER MODAL ============ -->
 <div id="opNoteFinderModal" class="modal">
     <div class="modal-content" style="max-width:900px; padding:0; overflow:hidden;">
@@ -659,8 +692,14 @@ const ICD10_CODES = [
    GLOBAL STATE
    ========================================================================= */
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-let accessToken = null;       // Google OAuth access token (Drive + identity)
-let currentUser = null;       // { email, name, picture }
+let accessToken = null;       // Google OAuth access token — Google Drive only
+let accessTokenExpiresAt = 0; // ms timestamp when the Drive token expires
+let pendingDriveResolve = null;
+let currentUser = null;       // { email, name, picture } — from Supabase sign-in
+let currentUserIsAdmin = false;
+let appEntered = false;
+let allowedUsersCache = [];
+const APP_URL = window.location.origin + window.location.pathname;
 let driveFolderId = null;
 
 let newPatientDiagnoses = [];
@@ -699,34 +738,104 @@ const GENERIC_DRUGS = [
 ];
 
 /* =========================================================================
-   GOOGLE SIGN-IN + DRIVE AUTHORIZATION
+   SIGN-IN (Supabase Auth with Google) + GOOGLE DRIVE AUTHORIZATION
+   -------------------------------------------------------------------------
+   • Identity: Supabase Auth signs the person in with their Google account.
+     Every database request then carries that sign-in, and the database's
+     Row Level Security rules only allow emails on the allowed_users list.
+   • Google Drive: a separate, short-lived Google token (drive.file scope),
+     requested only when someone opens a form or clicks "Connect Google Drive".
    ========================================================================= */
-window.onload = function () {
+window.onload = async function () {
     tokenClient = google.accounts.oauth2.initTokenClient({
         client_id: GOOGLE_CLIENT_ID,
-        scope: 'openid email profile https://www.googleapis.com/auth/drive.file',
-        callback: async (tokenResponse) => {
-            if (tokenResponse.error) {
-                showSigninError('Sign-in was cancelled or failed. Please try again.');
-                return;
-            }
+        scope: 'https://www.googleapis.com/auth/drive.file',
+        callback: (tokenResponse) => {
+            const resolve = pendingDriveResolve; pendingDriveResolve = null;
+            if (tokenResponse.error) { updateDriveButton(); if (resolve) resolve(false); return; }
             accessToken = tokenResponse.access_token;
-            await loadUserInfo();
-            document.getElementById('signinScreen').classList.add('hidden');
-            document.getElementById('appScreen').classList.remove('hidden');
-            loadRecentPatients();
-            loadLogoDataUrl(); // pre-cache so Share-via-WhatsApp never has to wait on it
+            accessTokenExpiresAt = Date.now() + (Number(tokenResponse.expires_in) || 3600) * 1000;
+            updateDriveButton();
+            if (resolve) resolve(true);
+        },
+        error_callback: () => {
+            const resolve = pendingDriveResolve; pendingDriveResolve = null;
+            updateDriveButton();
+            if (resolve) resolve(false);
         }
     });
 
-    document.getElementById('googleSignInBtn').onclick = function () {
-        tokenClient.requestAccessToken();
-    };
+    document.getElementById('googleSignInBtn').onclick = signInWithGoogle;
 
     const dl = document.getElementById('genericDrugList');
     if (dl) dl.innerHTML = GENERIC_DRUGS.map(d => `<option value="${d}">`).join('');
-    loadFreeTextDiagnosisList();
+    if (/test/i.test(window.location.pathname)) document.getElementById('testBanner').classList.remove('hidden');
+
+    // Error returned from the Google/Supabase sign-in redirect, if any
+    const params = new URLSearchParams(window.location.search + '&' + window.location.hash.replace(/^#/, ''));
+    if (params.get('error_description')) showSigninError('Sign-in failed: ' + params.get('error_description'));
+
+    supabaseClient.auth.onAuthStateChange((event) => {
+        if (event === 'SIGNED_OUT') showSigninScreen();
+    });
+
+    const { data: { session } } = await supabaseClient.auth.getSession();
+    if (session && session.user) await enterApp(session.user);
 };
+
+async function signInWithGoogle() {
+    const btn = document.getElementById('googleSignInBtn');
+    btn.disabled = true; btn.textContent = 'Opening Google…';
+    const { error } = await supabaseClient.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo: APP_URL, queryParams: { prompt: 'select_account' } }
+    });
+    if (error) {
+        btn.disabled = false; btn.textContent = 'Sign in with Google';
+        showSigninError('Could not start sign-in: ' + error.message);
+    }
+}
+
+async function enterApp(user) {
+    if (appEntered) return;
+    const meta = user.user_metadata || {};
+    currentUser = {
+        email: (user.email || '').toLowerCase(),
+        name: meta.full_name || meta.name || user.email,
+        picture: meta.avatar_url || meta.picture || ''
+    };
+
+    // Is this email on the approved list?
+    const { data: me, error } = await supabaseClient
+        .from('allowed_users').select('email, is_admin').eq('email', currentUser.email).maybeSingle();
+
+    if (error || !me) {
+        const email = currentUser.email;
+        await supabaseClient.auth.signOut();
+        currentUser = null;
+        showSigninScreen();
+        showSigninError(error
+            ? 'Could not check your access (' + error.message + '). Please contact Dr Mathula Hettiarachchi.'
+            : email + ' is not authorised to use this database. Please ask Dr Mathula Hettiarachchi to add you.');
+        return;
+    }
+
+    appEntered = true;
+    currentUserIsAdmin = !!me.is_admin;
+    history.replaceState(null, '', APP_URL); // tidy the address bar after the sign-in redirect
+
+    document.getElementById('userAvatar').src = currentUser.picture;
+    document.getElementById('userName').textContent = currentUser.name || currentUser.email;
+    document.getElementById('manageUsersBtn').classList.toggle('hidden', !currentUserIsAdmin);
+    document.getElementById('signinError').classList.add('hidden');
+    document.getElementById('signinScreen').classList.add('hidden');
+    document.getElementById('appScreen').classList.remove('hidden');
+    updateDriveButton();
+
+    loadRecentPatients();
+    loadFreeTextDiagnosisList();
+    loadLogoDataUrl(); // pre-cache so Share-via-WhatsApp never has to wait on it
+}
 
 /* =========================================================================
    FREE-TEXT DIAGNOSIS AUTOCOMPLETE — populated once at startup from every
@@ -753,20 +862,20 @@ function loadFullIcdDataset() {
     return icd10FullLoading;
 }
 
-async function loadUserInfo() {
-    const resp = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-        headers: { Authorization: 'Bearer ' + accessToken }
-    });
-    currentUser = await resp.json();
-    document.getElementById('userAvatar').src = currentUser.picture || '';
-    document.getElementById('userName').textContent = currentUser.name || currentUser.email;
-}
-
-function signOut() {
-    accessToken = null;
-    currentUser = null;
+function showSigninScreen() {
+    appEntered = false;
     document.getElementById('appScreen').classList.add('hidden');
     document.getElementById('signinScreen').classList.remove('hidden');
+    const btn = document.getElementById('googleSignInBtn');
+    btn.disabled = false; btn.textContent = 'Sign in with Google';
+}
+
+async function signOut() {
+    if (accessToken) { try { google.accounts.oauth2.revoke(accessToken, () => {}); } catch (e) {} }
+    accessToken = null; accessTokenExpiresAt = 0;
+    currentUser = null; currentUserIsAdmin = false;
+    await supabaseClient.auth.signOut();
+    showSigninScreen();
 }
 
 function showSigninError(msg) {
@@ -775,15 +884,102 @@ function showSigninError(msg) {
     el.classList.remove('hidden');
 }
 
-/* Re-request a token silently if a Drive call comes back unauthorized */
+/* ---- Google Drive token ---- */
+function driveTokenValid() {
+    return !!accessToken && Date.now() < accessTokenExpiresAt - 60000;
+}
+
+// Gets a Drive token if we don't have a fresh one. Must be called from a click
+// (browsers block the Google pop-up otherwise). Resolves true/false.
+function ensureDriveToken() {
+    if (driveTokenValid()) return Promise.resolve(true);
+    if (!tokenClient) return Promise.resolve(false);
+    return new Promise((resolve) => {
+        pendingDriveResolve = resolve;
+        tokenClient.requestAccessToken({ prompt: '', login_hint: currentUser ? currentUser.email : undefined });
+    });
+}
+
+function connectDrive() {
+    ensureDriveToken().then(ok => { if (!ok) alert('Google Drive was not connected. Allow the pop-up and try again.'); });
+}
+
+function updateDriveButton() {
+    const btn = document.getElementById('driveBtn');
+    if (!btn) return;
+    if (driveTokenValid()) { btn.textContent = '✅ Drive connected'; btn.className = 'btn btn-secondary'; }
+    else { btn.textContent = '🔗 Connect Google Drive'; btn.className = 'btn btn-info'; }
+}
+
+/* Re-request a Drive token if a Drive call comes back unauthorized */
 function refreshTokenAndRetry(retryFn) {
-    tokenClient.callback = async (tokenResponse) => {
-        if (!tokenResponse.error) {
-            accessToken = tokenResponse.access_token;
-            await retryFn();
-        }
-    };
-    tokenClient.requestAccessToken({ prompt: '' });
+    accessToken = null; accessTokenExpiresAt = 0;
+    ensureDriveToken().then(async ok => { if (ok) await retryFn(); });
+}
+
+/* =========================================================================
+   MANAGE USERS (administrator only) — the allowed_users list
+   ========================================================================= */
+function escapeHtml(str) {
+    return String(str == null ? '' : str).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function openManageUsers() {
+    if (!currentUserIsAdmin) return;
+    document.getElementById('mu_email').value = '';
+    document.getElementById('mu_name').value = '';
+    document.getElementById('mu_status').textContent = '';
+    openModal('manageUsersModal');
+    loadAllowedUsers();
+}
+
+async function loadAllowedUsers() {
+    const el = document.getElementById('mu_list');
+    el.innerHTML = 'Loading…';
+    const { data, error } = await supabaseClient
+        .from('allowed_users').select('*').order('is_admin', { ascending: false }).order('email');
+    if (error) { el.innerHTML = '<p style="color:#c62828;">Could not load users: ' + escapeHtml(error.message) + '</p>'; return; }
+    allowedUsersCache = data || [];
+    el.innerHTML = `<h3 style="margin-bottom:10px;">${allowedUsersCache.length} approved user(s)</h3>` + allowedUsersCache.map((u, i) => `
+        <div class="doc-item">
+            <span>
+                <strong>${escapeHtml(u.email)}</strong>${u.full_name ? ' — ' + escapeHtml(u.full_name) : ''}
+                ${u.is_admin ? '<span class="badge badge-orange" style="margin-left:6px;">Admin</span>' : ''}
+                <br><span style="color:#888; font-size:12px;">Added ${new Date(u.added_at).toLocaleDateString('en-GB')}${u.added_by ? ' by ' + escapeHtml(u.added_by) : ''}</span>
+            </span>
+            ${u.email === currentUser.email ? '<span style="color:#999; font-size:12px;">(you)</span>'
+                : `<button class="btn btn-danger" style="padding:6px 12px;" onclick="removeAllowedUser(${i})">Remove</button>`}
+        </div>`).join('');
+}
+
+async function addAllowedUser() {
+    const status = document.getElementById('mu_status');
+    const email = document.getElementById('mu_email').value.trim().toLowerCase();
+    const name = document.getElementById('mu_name').value.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { status.style.color = '#c62828'; status.textContent = 'Please enter a valid email address.'; return; }
+    const { error } = await supabaseClient.from('allowed_users').insert({ email, full_name: name || null, added_by: currentUser.email });
+    if (error) {
+        status.style.color = '#c62828';
+        status.textContent = error.code === '23505' ? email + ' is already on the list.' : 'Could not add: ' + error.message;
+        return;
+    }
+    status.style.color = '#2e7d32';
+    status.textContent = '✅ ' + email + ' added. They can now sign in.';
+    document.getElementById('mu_email').value = '';
+    document.getElementById('mu_name').value = '';
+    loadAllowedUsers();
+}
+
+async function removeAllowedUser(index) {
+    const u = allowedUsersCache[index];
+    if (!u || u.email === currentUser.email) return;
+    if (!confirm('Remove ' + u.email + '?\n\nThey will no longer be able to open or enter patient records. Records they already entered are kept.')) return;
+    const { error } = await supabaseClient.from('allowed_users').delete().eq('email', u.email);
+    const status = document.getElementById('mu_status');
+    if (error) { status.style.color = '#c62828'; status.textContent = 'Could not remove: ' + error.message; return; }
+    status.style.color = '#2e7d32';
+    status.textContent = u.email + ' removed.';
+    loadAllowedUsers();
 }
 
 /* =========================================================================
@@ -1113,6 +1309,7 @@ function renderMedRows(prefix) {
    ========================================================================= */
 async function getDriveFolderId() {
     if (driveFolderId) return driveFolderId;
+    if (!driveTokenValid()) throw new Error('AUTH_EXPIRED');
 
     const q = encodeURIComponent(`name='${DRIVE_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
     const searchResp = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`, {
@@ -1137,6 +1334,7 @@ async function getDriveFolderId() {
 }
 
 async function uploadFileToDrive(file, fileName) {
+    if (!driveTokenValid()) throw new Error('AUTH_EXPIRED');
     const folderId = await getDriveFolderId();
     const metadata = { name: fileName, parents: [folderId] };
 
@@ -1186,8 +1384,8 @@ async function capturePhoto(event, prefix) {
             document.getElementById(statusId).outerHTML = `<span class="upload-status">✅ ${docType} uploaded (${file.name})</span>`;
         } catch (err) {
             if (err.message === 'AUTH_EXPIRED') {
-                document.getElementById(statusId).outerHTML = `<span class="upload-status" style="color:#c62828;">Session expired — signing you in again, please retry</span>`;
-                refreshTokenAndRetry(async () => {});
+                accessToken = null; accessTokenExpiresAt = 0; updateDriveButton();
+                document.getElementById(statusId).outerHTML = `<span class="upload-status" style="color:#c62828;">Google Drive not connected (${escapeHtml(file.name)}) — <button type="button" class="btn btn-info" style="padding:4px 10px; font-size:12px;" onclick="connectDrive()">🔗 Connect Drive</button> then choose the file again</span>`;
             } else {
                 document.getElementById(statusId).outerHTML = `<span class="upload-status" style="color:#c62828;">❌ Upload failed (${file.name}) — try again</span>`;
                 console.error(err);
@@ -1213,6 +1411,7 @@ function generatePatientCode() {
    NEW PATIENT
    ========================================================================= */
 function openNewPatientModal() {
+    ensureDriveToken();
     newPatientDiagnoses = [];
     newPatientPhotos = [];
     newPatientMeds = [];
@@ -1692,6 +1891,7 @@ function resetEncounterForm() {
 
 function openNewEncounterModal() {
     if (!currentPatient) return;
+    ensureDriveToken();
     editingEncounterId = null;
     resetEncounterForm();
     document.getElementById('ne_modalTitle').textContent = 'New Encounter';
@@ -1701,6 +1901,7 @@ function openNewEncounterModal() {
 
 async function openEditEncounterModal(encounterId) {
     if (!currentPatient) return;
+    ensureDriveToken();
     showLoading('Loading encounter…');
     try {
         const { data: enc, error: encErr } = await supabaseClient.from('encounters').select('*').eq('id', encounterId).single();

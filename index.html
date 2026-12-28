@@ -154,6 +154,7 @@
     .allergy-options { display: flex; gap: 24px; margin: 8px 0; font-size: 15px; }
     .allergy-options label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
     .allergy-options input { width: 18px; height: 18px; }
+    .allergy-box textarea { font-weight: 700; }
     .allergy-alert { background: #ffebee; border: 2px solid #e53935; color: #b71c1c; border-radius: 8px; padding: 10px 14px; margin-bottom: 15px; font-weight: 600; }
     .encounter-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
     .encounter-actions button { padding: 6px 12px; font-size: 13px; }
@@ -2390,7 +2391,8 @@ function buildDischargeSummaryDocCore(encounterId, logoDataUrl, includeSignature
     ];
     demoLines.forEach(line => { doc.text(line, margin, y); y += 5.5; });
     const allergyLine = 'Allergies: ' + allergySummary(p.allergy_status, p.allergy_details);
-    if (p.allergy_status === 'Yes') { doc.setFont('helvetica', 'bold'); doc.setTextColor(183, 28, 28); }
+    doc.setFont('helvetica', 'bold');
+    if (p.allergy_status === 'Yes') doc.setTextColor(183, 28, 28);
     y = addWrappedText(doc, allergyLine, margin, y, pageWidth - margin * 2);
     doc.setFont('helvetica', 'normal'); doc.setTextColor(0, 0, 0);
     y += 3;
@@ -2529,7 +2531,7 @@ function shareDischargeSummaryWhatsApp(encounterId) {
     lines.push('');
     lines.push(`Patient: ${p.full_name}     Admission No: ${enc.visit_or_admission_number || 'N/A'}`);
     lines.push(`DOB: ${p.date_of_birth || 'N/A'}   Sex: ${p.sex || 'N/A'}`);
-    lines.push(`${p.allergy_status === 'Yes' ? '*' : ''}Allergies: ${allergySummary(p.allergy_status, p.allergy_details)}${p.allergy_status === 'Yes' ? '*' : ''}`);
+    lines.push(`*Allergies: ${allergySummary(p.allergy_status, p.allergy_details)}*`);
     lines.push(`Admitted: ${enc.date_of_visit || 'N/A'}   Discharged: ${enc.date_of_discharge || 'N/A'}`);
     if (enc.reason_for_admission) lines.push(`Reason: ${enc.reason_for_admission}`);
     if (encDiagnoses.length > 0) {

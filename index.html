@@ -140,8 +140,16 @@
     .rte-toolbar select { padding: 5px; border-radius: 4px; border: 1px solid #ccc; }
     .rte-editable { min-height: 120px; border: 1px solid #ddd; border-radius: 6px; padding: 12px; font-size: 15px; overflow-y: auto; }
     .rte-editable:focus { outline: none; border-color: #1976d2; }
-    .med-row { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr 1fr auto; gap: 8px; margin-bottom: 8px; align-items: center; }
-    .med-row input { padding: 8px; border: 1px solid #ddd; border-radius: 6px; font-size: 14px; }
+    .med-row { display: grid; grid-template-columns: 1.4fr 2fr 1fr 0.5fr 0.8fr auto; gap: 6px; margin-bottom: 8px; align-items: center; }
+    .med-row input { padding: 8px 6px; border: 1px solid #ddd; border-radius: 6px; font-size: 14px; min-width: 0; width: 100%; }
+    .quick-meds { background: #f1f8e9; border: 1px solid #c5e1a5; border-radius: 8px; padding: 12px; margin-bottom: 14px; }
+    .quick-meds .qm-buttons { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+    .quick-meds .qm-buttons button { background: #fff; border: 1px solid #7cb342; color: #33691e; border-radius: 18px; padding: 7px 14px; font-size: 14px; font-weight: 600; cursor: pointer; }
+    .quick-meds .qm-buttons button:hover { background: #7cb342; color: #fff; }
+    .quick-meds .qm-days { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+    .quick-meds .qm-days input { width: 80px; padding: 6px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; }
+    .med-calc { font-size: 13px; color: #33691e; margin-top: 8px; white-space: pre-line; }
+    .med-calc.warn { color: #e65100; }
     .encounter-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
     .encounter-actions button { padding: 6px 12px; font-size: 13px; }
     .intervention-block { margin-bottom: 15px; padding-bottom: 5px; }
@@ -269,7 +277,7 @@ function expandLocationName(location) {
 
 <!-- ============ NEW PATIENT MODAL ============ -->
 <div id="newPatientModal" class="modal">
-    <div class="modal-content">
+    <div class="modal-content" style="max-width:780px;">
         <h2 style="margin-bottom:20px;">New Patient Registration</h2>
         <div class="info-card" style="margin-bottom:20px;">
             <p>Patient ID</p>
@@ -358,11 +366,27 @@ function expandLocationName(location) {
 
         <div class="diagnosis-box">
             <h3 style="margin-bottom:10px;">Medications</h3>
+            <div class="quick-meds">
+                <strong style="font-size:14px;">Quick add — dose calculated from the weight entered above</strong>
+                <div class="qm-buttons">
+                    <button type="button" onclick="addStandardMed('np','paracetamol')">Paracetamol</button>
+                    <button type="button" onclick="addStandardMed('np','ibuprofen')">Brufen (Ibuprofen)</button>
+                    <button type="button" onclick="addStandardMed('np','coamoxiclav')">Co-amoxiclav</button>
+                    <button type="button" onclick="addStandardMed('np','cefuroxime')">Cefuroxime</button>
+                    <button type="button" onclick="addStandardMed('np','omeprazole')">Omeprazole</button>
+                </div>
+                <div class="qm-days">
+                    <label for="np_meddays">Days of treatment:</label>
+                    <input type="number" id="np_meddays" min="1" step="1" placeholder="e.g. 5"> days
+                    <span style="color:#777; font-size:12px;">(applied to drugs added with the buttons)</span>
+                </div>
+                <p id="np_medcalc" class="med-calc"></p>
+            </div>
             <div class="med-row" style="font-weight:600; font-size:13px; color:#666;">
-                <span>Drug</span><span>Dose</span><span>Frequency</span><span>Duration</span><span>Route</span><span></span>
+                <span>Drug</span><span>Dose</span><span>Frequency</span><span>Days</span><span>Route</span><span></span>
             </div>
             <div id="np_medRows"></div>
-            <button class="btn btn-secondary" style="margin-top:6px;" onclick="addMedRow('np')">➕ Add Medication</button>
+            <button class="btn btn-secondary" style="margin-top:6px;" onclick="addMedRow('np')">➕ Add Other Medication</button>
             <datalist id="genericDrugList"></datalist>
             <datalist id="freeTextDiagnosisList"></datalist>
         </div>
@@ -464,7 +488,7 @@ function expandLocationName(location) {
 
 <!-- ============ NEW / EDIT ENCOUNTER MODAL ============ -->
 <div id="newEncounterModal" class="modal">
-    <div class="modal-content">
+    <div class="modal-content" style="max-width:780px;">
         <h2 id="ne_modalTitle" style="margin-bottom:20px;">New Encounter</h2>
         <p id="ne_patientLabel" style="color:#666; margin-bottom:20px;"></p>
 
@@ -532,11 +556,27 @@ function expandLocationName(location) {
 
         <div class="diagnosis-box">
             <h3 style="margin-bottom:10px;">Medications</h3>
+            <div class="quick-meds">
+                <strong style="font-size:14px;">Quick add — dose calculated from the weight entered above</strong>
+                <div class="qm-buttons">
+                    <button type="button" onclick="addStandardMed('ne','paracetamol')">Paracetamol</button>
+                    <button type="button" onclick="addStandardMed('ne','ibuprofen')">Brufen (Ibuprofen)</button>
+                    <button type="button" onclick="addStandardMed('ne','coamoxiclav')">Co-amoxiclav</button>
+                    <button type="button" onclick="addStandardMed('ne','cefuroxime')">Cefuroxime</button>
+                    <button type="button" onclick="addStandardMed('ne','omeprazole')">Omeprazole</button>
+                </div>
+                <div class="qm-days">
+                    <label for="ne_meddays">Days of treatment:</label>
+                    <input type="number" id="ne_meddays" min="1" step="1" placeholder="e.g. 5"> days
+                    <span style="color:#777; font-size:12px;">(applied to drugs added with the buttons)</span>
+                </div>
+                <p id="ne_medcalc" class="med-calc"></p>
+            </div>
             <div class="med-row" style="font-weight:600; font-size:13px; color:#666;">
-                <span>Drug</span><span>Dose</span><span>Frequency</span><span>Duration</span><span>Route</span><span></span>
+                <span>Drug</span><span>Dose</span><span>Frequency</span><span>Days</span><span>Route</span><span></span>
             </div>
             <div id="ne_medRows"></div>
-            <button class="btn btn-secondary" style="margin-top:6px;" onclick="addMedRow('ne')">➕ Add Medication</button>
+            <button class="btn btn-secondary" style="margin-top:6px;" onclick="addMedRow('ne')">➕ Add Other Medication</button>
         </div>
 
         <div class="diagnosis-box">
@@ -1294,14 +1334,126 @@ function renderMedRows(prefix) {
     const el = document.getElementById(prefix + '_medRows');
     el.innerHTML = list.map((m, i) => `
         <div class="med-row">
-            <input list="genericDrugList" placeholder="Drug name" value="${m.drug_name || ''}" onchange="updateMedField('${prefix}',${i},'drug_name',this.value)">
-            <input placeholder="Dose" value="${m.dose || ''}" onchange="updateMedField('${prefix}',${i},'dose',this.value)">
-            <input placeholder="Frequency" value="${m.frequency || ''}" onchange="updateMedField('${prefix}',${i},'frequency',this.value)">
-            <input placeholder="Duration" value="${m.duration || ''}" onchange="updateMedField('${prefix}',${i},'duration',this.value)">
-            <input placeholder="Route" value="${m.route || ''}" onchange="updateMedField('${prefix}',${i},'route',this.value)">
+            <input list="genericDrugList" placeholder="Drug name" value="${escapeHtml(m.drug_name)}" onchange="updateMedField('${prefix}',${i},'drug_name',this.value)">
+            <input placeholder="Dose" value="${escapeHtml(m.dose)}" onchange="updateMedField('${prefix}',${i},'dose',this.value)">
+            <input placeholder="Frequency" value="${escapeHtml(m.frequency)}" onchange="updateMedField('${prefix}',${i},'frequency',this.value)">
+            <input placeholder="days" inputmode="numeric" value="${escapeHtml((m.duration || '').replace(/\s*days?$/i, ''))}" onchange="updateMedField('${prefix}',${i},'duration',this.value)">
+            <input placeholder="Route" value="${escapeHtml(m.route)}" onchange="updateMedField('${prefix}',${i},'route',this.value)">
             <button class="btn btn-danger" style="padding:6px 10px;" onclick="removeMedRow('${prefix}',${i})">✕</button>
         </div>
     `).join('') || '<p style="color:#999; font-size:13px;">No medications added</p>';
+}
+
+/* =========================================================================
+   STANDARD POST-OP MEDICATIONS — weight/age-based dose calculator.
+   Doses as specified by Dr Mathula Hettiarachchi (28 Dec 2026). The
+   calculated dose is pre-filled and stays editable. Edit STANDARD_MEDS to
+   change a regimen.
+   ========================================================================= */
+function roundMg(mg) {
+    if (mg < 10) return Math.round(mg * 2) / 2;   // nearest 0.5 mg
+    if (mg < 100) return Math.round(mg);          // nearest 1 mg
+    return Math.round(mg / 5) * 5;                // nearest 5 mg
+}
+function fmt(n) { return Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, ''); }
+
+const STANDARD_MEDS = {
+    paracetamol: { name: 'Paracetamol', needsAge: false, calc: (wt) => {
+        const raw = 15 * wt, capped = raw > 1000;
+        const mg = capped ? 1000 : roundMg(raw);
+        return { dose: mg + ' mg', frequency: '6 hourly', route: 'Oral',
+                 basis: `15 mg/kg × ${fmt(wt)} kg = ${fmt(raw)} mg` + (capped ? ' → capped at 1 g per dose' : ` → ${mg} mg`) };
+    }},
+    ibuprofen: { name: 'Ibuprofen (Brufen)', needsAge: false, calc: (wt) => {
+        const raw = 5 * wt, capped = raw > 400;
+        const mg = capped ? 400 : roundMg(raw);
+        return { dose: mg + ' mg', frequency: '8 hourly', route: 'Oral (with food)',
+                 basis: `5 mg/kg × ${fmt(wt)} kg = ${fmt(raw)} mg` + (capped ? ' → capped at 400 mg per dose' : ` → ${mg} mg`),
+                 warn: wt < 5 ? 'Ibuprofen is not usually given under 5 kg / 3 months of age — please check.' : '' };
+    }},
+    coamoxiclav: { name: 'Co-amoxiclav', needsAge: false, calc: (wt) => {
+        if (wt > 40) return { dose: '625 mg', frequency: '8 hourly', route: 'Oral', basis: `Weight ${fmt(wt)} kg (> 40 kg) → 625 mg tablet 8 hourly` };
+        if (wt > 20) return { dose: '375 mg', frequency: '8 hourly', route: 'Oral', basis: `Weight ${fmt(wt)} kg (> 20 kg) → 375 mg tablet 8 hourly` };
+        const ml = Math.round(0.25 * wt * 10) / 10;
+        return { dose: `${fmt(ml)} ml (156 mg/5 ml syrup)`, frequency: '8 hourly', route: 'Oral',
+                 basis: `0.25 ml/kg × ${fmt(wt)} kg = ${fmt(ml)} ml of 156 mg/5 ml (125/31) suspension` };
+    }},
+    cefuroxime: { name: 'Cefuroxime', needsAge: true, calc: (wt, age) => {
+        const perKg = age < 1 ? 10 : 15;
+        const raw = perKg * wt, capped = raw > 250;
+        const mg = capped ? 250 : roundMg(raw);
+        return { dose: mg + ' mg', frequency: '12 hourly (BD)', route: 'Oral',
+                 basis: `Age ${fmt(age)} yr → ${perKg} mg/kg × ${fmt(wt)} kg = ${fmt(raw)} mg` + (capped ? ' → capped at 250 mg BD' : ` → ${mg} mg BD`) };
+    }},
+    omeprazole: { name: 'Omeprazole', needsAge: true, calc: (wt, age) => {
+        if (age >= 12) return { dose: '40 mg', frequency: 'Once daily', route: 'Oral', basis: `Age ${fmt(age)} yr (≥ 12 years) → 40 mg once daily` };
+        if (age >= 5) return { dose: '20 mg', frequency: 'Once daily', route: 'Oral', basis: `Age ${fmt(age)} yr (5–12 years) → 20 mg once daily` };
+        const lo = roundMg(1 * wt), hi = roundMg(2 * wt);
+        return { dose: lo + ' mg', frequency: 'Once daily', route: 'Oral',
+                 basis: `Age ${fmt(age)} yr (under 5) → 1–2 mg/kg × ${fmt(wt)} kg = ${lo}–${hi} mg once daily (filled in at 1 mg/kg; edit if needed)` };
+    }}
+};
+
+function getWeightForMeds(prefix) {
+    const field = document.getElementById(prefix + '_weight');
+    let wt = parseFloat(field.value);
+    if (!(wt > 0)) {
+        const answer = prompt("Please enter the child's current weight in kg (needed to calculate the dose):");
+        if (answer === null) return null;
+        wt = parseFloat(answer);
+        if (!(wt > 0)) { alert('Weight not recognised — dose not calculated.'); return null; }
+        field.value = wt;
+    }
+    if (wt < 0.3 || wt > 150) { alert('Weight ' + wt + ' kg looks wrong — please check the Weight field.'); return null; }
+    return wt;
+}
+
+function getAgeYearsForMeds(prefix) {
+    const dob = prefix === 'np' ? document.getElementById('np_dob').value : (currentPatient && currentPatient.date_of_birth);
+    const visit = document.getElementById(prefix + '_visitdate').value;
+    if (dob) {
+        const years = ((visit ? new Date(visit) : new Date()) - new Date(dob)) / (365.25 * 24 * 3600 * 1000);
+        if (years >= 0) return Math.round(years * 10) / 10;
+    }
+    const answer = prompt("Date of birth not entered. Please enter the child's age in years (e.g. 0.5 for 6 months):");
+    if (answer === null) return null;
+    const age = parseFloat(answer);
+    if (!(age >= 0) || age > 25) { alert('Age not recognised — dose not calculated.'); return null; }
+    return age;
+}
+
+function addStandardMed(prefix, key) {
+    const med = STANDARD_MEDS[key];
+    const wt = getWeightForMeds(prefix);
+    if (wt === null) return;
+    let age = null;
+    if (med.needsAge) { age = getAgeYearsForMeds(prefix); if (age === null) return; }
+
+    const r = med.calc(wt, age);
+    const days = parseInt(document.getElementById(prefix + '_meddays').value, 10);
+    const list = prefix === 'np' ? newPatientMeds : newEncounterMeds;
+    const row = { drug_name: med.name, dose: r.dose, frequency: r.frequency, route: r.route, duration: days > 0 ? String(days) : '' };
+
+    const existing = list.findIndex(m => (m.drug_name || '').toLowerCase() === med.name.toLowerCase());
+    if (existing >= 0) {
+        if (!row.duration) row.duration = list[existing].duration || '';
+        list[existing] = row;
+    } else {
+        list.push(row);
+    }
+    renderMedRows(prefix);
+
+    const calcEl = document.getElementById(prefix + '_medcalc');
+    calcEl.className = 'med-calc' + (r.warn ? ' warn' : '');
+    calcEl.textContent = `✔ ${med.name}: ${r.basis}, ${r.frequency}` + (row.duration ? `, for ${normalizeDuration(row.duration)}` : '') +
+                         (existing >= 0 ? ' (updated existing line)' : '') + (r.warn ? `\n⚠ ${r.warn}` : '');
+}
+
+// "5" → "5 days" when saving; anything else is kept as typed
+function normalizeDuration(value) {
+    const v = (value || '').trim();
+    if (!v) return null;
+    return /^\d+(\.\d+)?$/.test(v) ? v + (v === '1' ? ' day' : ' days') : v;
 }
 
 /* =========================================================================
@@ -1426,6 +1578,7 @@ function openNewPatientModal() {
     document.getElementById('np_regdate').value = new Date().toISOString().slice(0, 10);
     renderDiagnosisList('np');
     renderMedRows('np');
+    document.getElementById('np_meddays').value = ''; document.getElementById('np_medcalc').textContent = '';
     openModal('newPatientModal');
 }
 
@@ -1490,7 +1643,7 @@ async function saveNewPatient() {
             const medRows = validMeds.map(m => ({
                 encounter_id: encounterId, patient_id: patientId,
                 drug_name: m.drug_name, dose: m.dose || null, frequency: m.frequency || null,
-                duration: m.duration || null, route: m.route || null
+                duration: normalizeDuration(m.duration), route: m.route || null
             }));
             const { error: medErr } = await supabaseClient.from('medications').insert(medRows);
             if (medErr) throw medErr;
@@ -1887,6 +2040,7 @@ function resetEncounterForm() {
     resetSurgicalBlocks('ne');
     renderDiagnosisList('ne');
     renderMedRows('ne');
+    document.getElementById('ne_meddays').value = ''; document.getElementById('ne_medcalc').textContent = '';
 }
 
 function openNewEncounterModal() {
@@ -1999,7 +2153,7 @@ async function saveNewEncounter() {
             const medRows = validMeds.map(m => ({
                 encounter_id: encounterId, patient_id: currentPatient.id,
                 drug_name: m.drug_name, dose: m.dose || null, frequency: m.frequency || null,
-                duration: m.duration || null, route: m.route || null
+                duration: normalizeDuration(m.duration), route: m.route || null
             }));
             const { error: medErr } = await supabaseClient.from('medications').insert(medRows);
             if (medErr) throw medErr;

@@ -2170,7 +2170,8 @@ function buildDischargeSummaryDocCore(encounterId, logoDataUrl, includeSignature
     if (enc.surgical_intervention_html) {
         doc.setFont('helvetica', 'bold'); doc.text('Surgical Intervention(s)', margin, y); y += 6;
         doc.setFont('helvetica', 'normal');
-        y = addWrappedText(doc, stripHtml(enc.surgical_intervention_html), margin, y, pageWidth - margin * 2);
+        y = addRichText(doc, enc.surgical_intervention_html, margin, y, pageWidth - margin * 2);
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
         y += 4;
     }
 
@@ -2305,6 +2306,111 @@ function shareDischargeSummaryWhatsApp(encounterId) {
     const number = formatNumberForWhatsApp(currentPatient.contact_number);
     const waUrl = `https://wa.me/${number}?text=${encodeURIComponent(message)}`;
     window.open(waUrl, '_blank');
+}
+
+/* =========================================================================
+   RICH TEXT → PDF — keeps bold / italic / larger font sizes from the
+   Surgical Intervention editor when printing the discharge summary.
+   Paragraphs come from <div>, <p> and <br>; <hr> between interventions
+   becomes a dashed line.
+   ========================================================================= */
+function htmlToRichParagraphs(html) {
+    const root = document.createElement('div');
+    root.innerHTML = html || '';
+    const paragraphs = [];   // each: { runs: [{text,bold,italic,size}] } or { separator: true }
+    let current = [];
+    const flush = (force) => {
+        if (current.length || force) paragraphs.push({ runs: current });
+        current = [];
+    };
+    const FONT_SIZES = { 1: 8, 2: 9, 3: 10, 4: 11, 5: 12, 6: 14, 7: 16 };
+
+    function walk(node, style) {
+        if (node.nodeType === Node.TEXT_NODE) {
+            const text = node.textContent.replace(/\u00a0/g, ' ').replace(/[\r\n\t]+/g, ' ');
+            if (text) current.push({ text, bold: style.bold, italic: style.italic, size: style.size });
+            return;
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE) return;
+        const tag = node.tagName.toLowerCase();
+        if (tag === 'br') { flush(true); return; }
+        if (tag === 'hr') { flush(false); paragraphs.push({ separator: true }); return; }
+
+        const st = { ...style };
+        if (tag === 'b' || tag === 'strong' || /^h[1-6]$/.test(tag)) st.bold = true;
+        if (tag === 'i' || tag === 'em') st.italic = true;
+        if (tag === 'font' && node.getAttribute('size')) st.size = FONT_SIZES[node.getAttribute('size')] || st.size;
+        const fw = node.style && node.style.fontWeight;
+        if (fw === 'bold' || fw === 'bolder' || parseInt(fw, 10) >= 600) st.bold = true;
+        if (fw === 'normal' || (parseInt(fw, 10) > 0 && parseInt(fw, 10) < 600)) st.bold = false;
+        if (node.style && node.style.fontStyle === 'italic') st.italic = true;
+
+        const isBlock = ['div', 'p', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'].includes(tag);
+        if (isBlock) flush(false);
+        node.childNodes.forEach(child => walk(child, st));
+        if (isBlock) flush(false);
+    }
+    walk(root, { bold: false, italic: false, size: 10 });
+    flush(false);
+    return paragraphs;
+}
+
+function addRichText(doc, html, x, y, maxWidth) {
+    const setStyle = (r) => {
+        doc.setFont('helvetica', r.bold && r.italic ? 'bolditalic' : r.bold ? 'bold' : r.italic ? 'italic' : 'normal');
+        doc.setFontSize(r.size);
+    };
+    const paragraphs = htmlToRichParagraphs(html);
+
+    paragraphs.forEach(para => {
+        if (para.separator) {
+            if (y > 270) { doc.addPage(); y = 15; }
+            y += 1;
+            doc.setDrawColor(150); doc.setLineDashPattern([1.5, 1.5], 0);
+            doc.line(x, y, x + maxWidth, y);
+            doc.setLineDashPattern([], 0);
+            y += 5;
+            return;
+        }
+        if (!para.runs.length || !para.runs.some(r => r.text.trim())) { y += 3; return; } // blank line
+
+        // Split runs into words (keeping each word's style), then wrap into lines
+        const words = [];
+        para.runs.forEach(r => {
+            r.text.split(/(\s+)/).forEach(part => {
+                if (!part) return;
+                if (/^\s+$/.test(part)) { if (words.length) words[words.length - 1].spaceAfter = true; }
+                else words.push({ ...r, text: part, spaceAfter: false });
+            });
+        });
+        let line = [], lineWidth = 0;
+        const spaceWidth = (w) => { setStyle(w); return doc.getTextWidth(' '); };
+        const writeLine = () => {
+            if (!line.length) return;
+            const lineSize = Math.max(...line.map(w => w.size));
+            const lineHeight = Math.max(5.5, lineSize * 0.55);
+            if (y > 275) { doc.addPage(); y = 15; }
+            let cx = x;
+            line.forEach(w => {
+                setStyle(w);
+                doc.text(w.text, cx, y);
+                cx += doc.getTextWidth(w.text) + (w.spaceAfter ? doc.getTextWidth(' ') : 0);
+            });
+            y += lineHeight;
+            line = []; lineWidth = 0;
+        };
+        words.forEach(w => {
+            setStyle(w);
+            const ww = doc.getTextWidth(w.text);
+            const gap = line.length && line[line.length - 1].spaceAfter ? spaceWidth(line[line.length - 1]) : 0;
+            if (line.length && lineWidth + gap + ww > maxWidth) writeLine();
+            const g = line.length && line[line.length - 1].spaceAfter ? spaceWidth(line[line.length - 1]) : 0;
+            line.push(w); lineWidth += g + ww;
+        });
+        writeLine();
+    });
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+    return y;
 }
 
 function addWrappedText(doc, text, x, y, maxWidth) {

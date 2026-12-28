@@ -150,6 +150,11 @@
     .quick-meds .qm-days input { width: 80px; padding: 6px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; }
     .med-calc { font-size: 13px; color: #33691e; margin-top: 8px; white-space: pre-line; }
     .med-calc.warn { color: #e65100; }
+    .allergy-box { background: #fff8e1; border: 1px solid #ffe082; border-radius: 8px; padding: 12px; margin-bottom: 20px; }
+    .allergy-options { display: flex; gap: 24px; margin: 8px 0; font-size: 15px; }
+    .allergy-options label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    .allergy-options input { width: 18px; height: 18px; }
+    .allergy-alert { background: #ffebee; border: 2px solid #e53935; color: #b71c1c; border-radius: 8px; padding: 10px 14px; margin-bottom: 15px; font-weight: 600; }
     .encounter-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
     .encounter-actions button { padding: 6px 12px; font-size: 13px; }
     .intervention-block { margin-bottom: 15px; padding-bottom: 5px; }
@@ -258,6 +263,7 @@ function expandLocationName(location) {
                 </div>
                 <div id="detailPatientId" style="color:#666; margin-bottom:20px;"></div>
 
+                <div id="detailAllergyAlert"></div>
                 <div class="grid-4" id="detailDemographics"></div>
 
                 <div class="section-divider">
@@ -297,6 +303,14 @@ function expandLocationName(location) {
             <div class="form-group"><label>Address</label><input class="form-control" id="np_address"></div>
             <div class="form-group"><label>Birth Weight (kg)</label><input type="number" step="0.01" class="form-control" id="np_birthweight"></div>
             <div class="form-group"><label>Gestation (weeks)</label><input type="number" class="form-control" id="np_gestation"></div>
+        </div>
+        <div class="allergy-box">
+            <label style="font-weight:600; font-size:14px;">Allergies</label>
+            <div class="allergy-options">
+                <label><input type="radio" name="np_allergy" value="No" onchange="toggleAllergyDetails('np')"> No known allergies</label>
+                <label><input type="radio" name="np_allergy" value="Yes" onchange="toggleAllergyDetails('np')"> Yes</label>
+            </div>
+            <textarea id="np_allergydetails" class="form-control hidden" placeholder="Drug(s) or substance and the reaction, e.g. Penicillin — rash"></textarea>
         </div>
 
         <div class="section-divider">
@@ -447,6 +461,14 @@ function expandLocationName(location) {
             <div class="form-group"><label>Birth Weight (kg)</label><input type="number" step="0.01" class="form-control" id="ep_birthweight"></div>
             <div class="form-group"><label>Gestation (weeks)</label><input type="number" class="form-control" id="ep_gestation"></div>
         </div>
+        <div class="allergy-box">
+            <label style="font-weight:600; font-size:14px;">Allergies</label>
+            <div class="allergy-options">
+                <label><input type="radio" name="ep_allergy" value="No" onchange="toggleAllergyDetails('ep')"> No known allergies</label>
+                <label><input type="radio" name="ep_allergy" value="Yes" onchange="toggleAllergyDetails('ep')"> Yes</label>
+            </div>
+            <textarea id="ep_allergydetails" class="form-control hidden" placeholder="Drug(s) or substance and the reaction, e.g. Penicillin — rash"></textarea>
+        </div>
         <div class="btn-group">
             <button class="btn btn-success" onclick="saveEditPatient()">💾 Save Changes</button>
             <button class="btn btn-secondary" onclick="closeModal('editPatientModal')">Cancel</button>
@@ -491,6 +513,7 @@ function expandLocationName(location) {
     <div class="modal-content" style="max-width:780px;">
         <h2 id="ne_modalTitle" style="margin-bottom:20px;">New Encounter</h2>
         <p id="ne_patientLabel" style="color:#666; margin-bottom:20px;"></p>
+        <div id="ne_allergyAlert"></div>
 
         <div class="grid-2">
             <div class="form-group">
@@ -1345,6 +1368,62 @@ function renderMedRows(prefix) {
 }
 
 /* =========================================================================
+   ALLERGIES — patient-level: allergy_status ('Yes' / 'No' / null = not
+   recorded) and allergy_details (drug/substance and reaction)
+   ========================================================================= */
+function getAllergyInput(prefix) {
+    const checked = document.querySelector(`input[name="${prefix}_allergy"]:checked`);
+    const status = checked ? checked.value : null;
+    const details = document.getElementById(prefix + '_allergydetails').value.trim();
+    return { status, details: status === 'Yes' ? details : '' };
+}
+function setAllergyInput(prefix, status, details) {
+    document.querySelectorAll(`input[name="${prefix}_allergy"]`).forEach(r => { r.checked = (r.value === status); });
+    document.getElementById(prefix + '_allergydetails').value = details || '';
+    toggleAllergyDetails(prefix);
+}
+function toggleAllergyDetails(prefix) {
+    const { status } = getAllergyInput(prefix);
+    const ta = document.getElementById(prefix + '_allergydetails');
+    ta.classList.toggle('hidden', status !== 'Yes');
+    if (status === 'Yes') ta.focus();
+}
+// Returns an error message if the allergy section is incomplete, else ''
+function validateAllergyInput(prefix) {
+    const a = getAllergyInput(prefix);
+    if (a.status === 'Yes' && !a.details) return 'You ticked "Yes" for allergies — please enter the drug(s) and reaction.';
+    return '';
+}
+function allergySummary(status, details) {
+    if (status === 'Yes') return 'YES — ' + (details || 'details not entered');
+    if (status === 'No') return 'No known allergies';
+    return 'Not recorded';
+}
+function allergyAlertHtml(patient) {
+    if (!patient || patient.allergy_status !== 'Yes') return '';
+    return `<div class="allergy-alert">⚠ ALLERGY: ${escapeHtml(patient.allergy_details || 'details not entered')}</div>`;
+}
+
+// Words in the allergy text that should trigger a warning for each quick-add drug
+const ALLERGY_KEYWORDS = {
+    paracetamol: ['paracetamol', 'acetaminophen', 'panadol'],
+    ibuprofen:   ['ibuprofen', 'brufen', 'nsaid', 'aspirin'],
+    coamoxiclav: ['penicillin', 'amoxicillin', 'amoxycillin', 'amoxil', 'co-amoxiclav', 'coamoxiclav', 'co-amoxyclav', 'augmentin', 'clavulan', 'beta-lactam', 'beta lactam'],
+    cefuroxime:  ['cefuroxime', 'cephalosporin', 'zinnat', 'ceph', 'beta-lactam', 'beta lactam', 'penicillin'],
+    omeprazole:  ['omeprazole', 'ppi', 'proton pump', 'losec']
+};
+function allergyConflict(prefix, key) {
+    const a = prefix === 'np' ? getAllergyInput('np')
+                              : { status: currentPatient && currentPatient.allergy_status, details: currentPatient && currentPatient.allergy_details };
+    if (a.status !== 'Yes' || !a.details) return '';
+    const text = a.details.toLowerCase();
+    const hit = (ALLERGY_KEYWORDS[key] || []).find(k => text.includes(k));
+    if (!hit) return '';
+    const cross = key === 'cefuroxime' && hit === 'penicillin' ? ' (possible cross-sensitivity with penicillin)' : '';
+    return `Recorded allergy: "${a.details}"${cross}.`;
+}
+
+/* =========================================================================
    STANDARD POST-OP MEDICATIONS — weight/age-based dose calculator.
    Doses as specified by Dr Mathula Hettiarachchi (28 Dec 2026). The
    calculated dose is pre-filled and stays editable. Edit STANDARD_MEDS to
@@ -1424,6 +1503,8 @@ function getAgeYearsForMeds(prefix) {
 
 function addStandardMed(prefix, key) {
     const med = STANDARD_MEDS[key];
+    const conflict = allergyConflict(prefix, key);
+    if (conflict && !confirm(`⚠ ALLERGY WARNING — ${med.name}\n\n${conflict}\n\nAdd ${med.name} anyway?`)) return;
     const wt = getWeightForMeds(prefix);
     if (wt === null) return;
     let age = null;
@@ -1579,12 +1660,16 @@ function openNewPatientModal() {
     renderDiagnosisList('np');
     renderMedRows('np');
     document.getElementById('np_meddays').value = ''; document.getElementById('np_medcalc').textContent = '';
+    setAllergyInput('np', null, '');
     openModal('newPatientModal');
 }
 
 async function saveNewPatient() {
     const name = document.getElementById('np_name').value.trim();
     if (!name) { alert('Please enter the patient name.'); return; }
+    const npAllergyError = validateAllergyInput('np');
+    if (npAllergyError) { alert(npAllergyError); return; }
+    const npAllergy = getAllergyInput('np');
 
     showLoading('Saving patient…');
     try {
@@ -1600,6 +1685,8 @@ async function saveNewPatient() {
             address: document.getElementById('np_address').value || null,
             birth_weight_kg: parseFloat(document.getElementById('np_birthweight').value) || null,
             gestation_weeks: parseFloat(document.getElementById('np_gestation').value) || null,
+            allergy_status: npAllergy.status,
+            allergy_details: npAllergy.details || null,
             created_by: currentUser.email
         }).select().single();
 
@@ -1953,6 +2040,7 @@ function calculateAge(dob, referenceDate) {
 function renderPatientDetail(patient, encounters, diagnoses, documents, medications) {
     document.getElementById('detailPatientName').textContent = patient.full_name;
     document.getElementById('detailPatientId').textContent = `Patient ID: ${patient.patient_code}`;
+    document.getElementById('detailAllergyAlert').innerHTML = allergyAlertHtml(patient);
 
     document.getElementById('detailDemographics').innerHTML = `
         <div class="info-card"><p>Date of Registration</p><p>${patient.registration_date || 'N/A'}</p></div>
@@ -1963,6 +2051,7 @@ function renderPatientDetail(patient, encounters, diagnoses, documents, medicati
         <div class="info-card"><p>Address</p><p>${patient.address || 'Not specified'}</p></div>
         <div class="info-card"><p>Birth Weight</p><p>${patient.birth_weight_kg ? patient.birth_weight_kg + ' kg' : 'Not specified'}</p></div>
         <div class="info-card"><p>Gestation</p><p>${patient.gestation_weeks ? patient.gestation_weeks + ' weeks' : 'Not specified'}</p></div>
+        <div class="info-card" style="${patient.allergy_status === 'Yes' ? 'background:#ffebee; border:1px solid #e53935;' : ''}"><p>Allergies</p><p style="${patient.allergy_status === 'Yes' ? 'color:#b71c1c;' : ''}">${escapeHtml(allergySummary(patient.allergy_status, patient.allergy_details))}</p></div>
     `;
 
     const encEl = document.getElementById('detailEncounters');
@@ -2050,6 +2139,7 @@ function openNewEncounterModal() {
     resetEncounterForm();
     document.getElementById('ne_modalTitle').textContent = 'New Encounter';
     document.getElementById('ne_patientLabel').textContent = `${currentPatient.full_name} — ${currentPatient.patient_code}`;
+    document.getElementById('ne_allergyAlert').innerHTML = allergyAlertHtml(currentPatient);
     openModal('newEncounterModal');
 }
 
@@ -2069,6 +2159,7 @@ async function openEditEncounterModal(encounterId) {
         resetEncounterForm();
         document.getElementById('ne_modalTitle').textContent = 'Edit Encounter';
         document.getElementById('ne_patientLabel').textContent = `${currentPatient.full_name} — ${currentPatient.patient_code}`;
+    document.getElementById('ne_allergyAlert').innerHTML = allergyAlertHtml(currentPatient);
 
         document.getElementById('ne_location').value = enc.location || 'SBSCH';
         document.getElementById('ne_patienttype').value = enc.patient_type || 'Outpatient';
@@ -2298,6 +2389,10 @@ function buildDischargeSummaryDocCore(encounterId, logoDataUrl, includeSignature
         `Contact: ${p.contact_number || 'N/A'}     Patient Type: ${enc.patient_type || 'N/A'}`
     ];
     demoLines.forEach(line => { doc.text(line, margin, y); y += 5.5; });
+    const allergyLine = 'Allergies: ' + allergySummary(p.allergy_status, p.allergy_details);
+    if (p.allergy_status === 'Yes') { doc.setFont('helvetica', 'bold'); doc.setTextColor(183, 28, 28); }
+    y = addWrappedText(doc, allergyLine, margin, y, pageWidth - margin * 2);
+    doc.setFont('helvetica', 'normal'); doc.setTextColor(0, 0, 0);
     y += 3;
 
     doc.setFont('helvetica', 'bold'); doc.text('Admission / Discharge', margin, y); y += 6;
@@ -2434,6 +2529,7 @@ function shareDischargeSummaryWhatsApp(encounterId) {
     lines.push('');
     lines.push(`Patient: ${p.full_name}     Admission No: ${enc.visit_or_admission_number || 'N/A'}`);
     lines.push(`DOB: ${p.date_of_birth || 'N/A'}   Sex: ${p.sex || 'N/A'}`);
+    lines.push(`${p.allergy_status === 'Yes' ? '*' : ''}Allergies: ${allergySummary(p.allergy_status, p.allergy_details)}${p.allergy_status === 'Yes' ? '*' : ''}`);
     lines.push(`Admitted: ${enc.date_of_visit || 'N/A'}   Discharged: ${enc.date_of_discharge || 'N/A'}`);
     if (enc.reason_for_admission) lines.push(`Reason: ${enc.reason_for_admission}`);
     if (encDiagnoses.length > 0) {
@@ -2634,6 +2730,7 @@ function openEditPatientModal() {
     document.getElementById('ep_address').value = currentPatient.address || '';
     document.getElementById('ep_birthweight').value = currentPatient.birth_weight_kg || '';
     document.getElementById('ep_gestation').value = currentPatient.gestation_weeks || '';
+    setAllergyInput('ep', currentPatient.allergy_status, currentPatient.allergy_details);
     openModal('editPatientModal');
 }
 
@@ -2641,6 +2738,9 @@ async function saveEditPatient() {
     if (!currentPatient) return;
     const name = document.getElementById('ep_name').value.trim();
     if (!name) { alert('Please enter the patient name.'); return; }
+    const epAllergyError = validateAllergyInput('ep');
+    if (epAllergyError) { alert(epAllergyError); return; }
+    const epAllergy = getAllergyInput('ep');
 
     showLoading('Updating patient details…');
     try {
@@ -2652,7 +2752,9 @@ async function saveEditPatient() {
             contact_number: document.getElementById('ep_contact').value || null,
             address: document.getElementById('ep_address').value || null,
             birth_weight_kg: parseFloat(document.getElementById('ep_birthweight').value) || null,
-            gestation_weeks: parseFloat(document.getElementById('ep_gestation').value) || null
+            gestation_weeks: parseFloat(document.getElementById('ep_gestation').value) || null,
+            allergy_status: epAllergy.status,
+            allergy_details: epAllergy.details || null
         }).eq('id', currentPatient.id);
 
         if (error) throw error;
@@ -2719,6 +2821,7 @@ async function buildAndDownloadExcel(patients, statusEl, filenamePrefix) {
                     'Address': patient.address || '',
                     'Birth Weight (kg)': patient.birth_weight_kg || '',
                     'Gestation (weeks)': patient.gestation_weeks || '',
+                    'Allergies': allergySummary(patient.allergy_status, patient.allergy_details),
                     'Hospital/Location': enc ? enc.location || '' : '',
                     'Patient Type': enc ? enc.patient_type || '' : '',
                     'Ward': enc ? enc.ward || '' : '',

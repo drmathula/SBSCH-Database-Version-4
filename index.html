@@ -1215,33 +1215,41 @@ async function renderIcdResults(prefix) {
 
     const seen = new Set();
     const matches = [];
+    const isMatch = icdQueryMatcher(query);
 
     // Curated paediatric-surgery list first (fastest, most relevant for this practice)
     for (const item of ICD10_CODES) {
         if (matches.length >= 20) break;
-        if (item.code.toLowerCase().includes(query) || item.description.toLowerCase().includes(query)) {
+        if (isMatch(item.code, item.description)) {
             matches.push({ ...item, source: 'ICD-10' }); seen.add(item.code);
         }
     }
-    // Then the full ICD-10 index
+    // Then the full ICD-10 index — best matches first
+    const fullHits = [];
     for (const [code, description] of fullData) {
+        if (!seen.has(code) && isMatch(code, description)) fullHits.push({ code, description, source: 'ICD-10' });
+    }
+    fullHits.sort((a, b) => icdMatchScore(query, b) - icdMatchScore(query, a) || a.description.length - b.description.length);
+    for (const h of fullHits) {
         if (matches.length >= 20) break;
-        if (seen.has(code)) continue;
-        if (code.toLowerCase().includes(query) || description.toLowerCase().includes(query)) {
-            matches.push({ code, description, source: 'ICD-10' }); seen.add(code);
-        }
+        matches.push(h); seen.add(h.code);
     }
 
     // Show ICD-10 matches right away, then fetch ICD-11 in the background for
     // common problems/symptoms that ICD-10 doesn't cover well
     renderIcdMatchList(resultsEl, prefix, matches, true);
 
+    // Wait until typing pauses before asking WHO (saves calls on every keystroke)
+    await new Promise(r => setTimeout(r, 450));
+    currentQuery = document.getElementById(prefix + '_icdsearch').value.trim().toLowerCase();
+    if (currentQuery !== query) return;
+
     const icd11Matches = await searchIcd11(query);
     currentQuery = document.getElementById(prefix + '_icdsearch').value.trim().toLowerCase();
     if (currentQuery !== query) return;
 
     icd11Matches.forEach(m => {
-        if (!seen.has(m.code)) { matches.push({ ...m, source: 'ICD-11' }); seen.add(m.code); }
+        if (!seen.has(m.code)) { matches.push({ ...m, source: m.source || 'ICD-11' }); seen.add(m.code); }
     });
 
     renderIcdMatchList(resultsEl, prefix, matches, false);
@@ -1256,18 +1264,60 @@ function renderIcdMatchList(resultsEl, prefix, matches, stillLoadingIcd11) {
     }
     resultsEl.innerHTML = matches.map(m =>
         `<div class="icd-item" onclick="selectIcd('${prefix}','${m.code}', ${JSON.stringify(m.description).replace(/"/g, '&quot;')})">
-            <strong>${m.code}</strong> — ${m.description} <span style="color:#999; font-size:11px;">(${m.source})</span>
+            <strong>${m.code}</strong> — ${escapeHtml(m.description)} <span style="color:#999; font-size:11px;">(${m.source})</span>${m.matched ? `<br><span style="color:#2e7d32; font-size:12px;">matches “${escapeHtml(m.matched)}”</span>` : ''}
          </div>`
-    ).join('') + (stillLoadingIcd11 ? '<div class="icd-item" style="color:#999; font-style:italic;">Searching ICD-11 for more…</div>' : '');
+    ).join('') + (stillLoadingIcd11 ? '<div class="icd-item" style="color:#999; font-style:italic;">Searching WHO ICD-11 for more…</div>' : '');
 }
 
+// Word-based matcher: all words must appear (any order); longer words are
+// trimmed so "rectal" finds "rectum", "testicular" finds "testis", etc.
+function icdQueryMatcher(query) {
+    const words = query.toLowerCase().split(/[\s,]+/).filter(Boolean)
+        .map(w => w.length >= 6 ? w.slice(0, w.length - 2) : w);
+    return (code, description) => {
+        const c = code.toLowerCase(), d = description.toLowerCase();
+        if (c.startsWith(query.toLowerCase())) return true;
+        return words.every(w => d.includes(w));
+    };
+}
+
+// Higher = better: whole words matched, words at the start, exact phrase
+function icdMatchScore(query, item) {
+    const q = query.toLowerCase(), d = item.description.toLowerCase();
+    let score = 0;
+    if (d.includes(q)) score += 50;
+    if (item.code.toLowerCase().startsWith(q)) score += 100;
+    for (const w of q.split(/[\s,]+/).filter(Boolean)) {
+        const stem = w.length >= 6 ? w.slice(0, w.length - 2) : w;
+        if (new RegExp('\\b' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b').test(d)) score += 10;      // whole word
+        else if (new RegExp('\\b' + stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[a-z]{0,3}\\b').test(d)) score += 7; // rectal ~ rectum
+        else score += 1;                                                       // inside a longer word
+    }
+    return score;
+}
+
+// ICD-11 search: WHO's official service through our Supabase function
+// (icd-search). Falls back to the NLM ICD-11 lookup if WHO is unavailable.
 async function searchIcd11(query) {
+    try {
+        const { data, error } = await supabaseClient.functions.invoke('icd-search', { body: { q: query } });
+        if (!error && data && Array.isArray(data.results)) {
+            return data.results.map(r => ({
+                code: r.code,
+                description: r.title,
+                matched: r.matched && r.matched.toLowerCase() !== (r.title || '').toLowerCase() ? r.matched : '',
+                source: 'ICD-11 (WHO)'
+            }));
+        }
+        console.warn('WHO ICD search unavailable:', (data && data.error) || error);
+    } catch (err) {
+        console.warn('WHO ICD search failed:', err);
+    }
     try {
         const url = `https://clinicaltables.nlm.nih.gov/api/icd11_codes/v3/search?terms=${encodeURIComponent(query)}&maxList=10`;
         const resp = await fetch(url);
         const data = await resp.json();
-        const rows = data[3] || [];
-        return rows.map(r => ({ code: r[0], description: r[1] }));
+        return (data[3] || []).map(r => ({ code: r[0], description: r[1], source: 'ICD-11' }));
     } catch (err) {
         console.error('ICD-11 lookup failed:', err);
         return [];

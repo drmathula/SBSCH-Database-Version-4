@@ -155,6 +155,12 @@
     .allergy-options label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
     .allergy-options input { width: 18px; height: 18px; }
     .allergy-box textarea { font-weight: 700; }
+    #templatesModal, #templateEditModal { z-index: 10000; }
+    .tpl-item { border: 1px solid #e0e0e0; border-radius: 8px; padding: 12px; margin-bottom: 10px; background: #fafafa; }
+    .tpl-item h4 { margin: 0 0 4px; color: #4a148c; }
+    .tpl-item .tpl-meta { font-size: 12px; color: #888; margin-bottom: 6px; }
+    .tpl-item .tpl-preview { font-size: 13px; color: #555; max-height: 3.6em; overflow: hidden; margin-bottom: 8px; }
+    .tpl-item .btn { padding: 6px 12px; font-size: 13px; }
     .allergy-alert { background: #ffebee; border: 2px solid #e53935; color: #b71c1c; border-radius: 8px; padding: 10px 14px; margin-bottom: 15px; font-weight: 600; }
     .encounter-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
     .encounter-actions button { padding: 6px 12px; font-size: 13px; }
@@ -675,6 +681,46 @@ function expandLocationName(location) {
         </div>
     </div>
 </div>
+<!-- ============ STANDARD OPERATION NOTES (template library) ============ -->
+<div id="templatesModal" class="modal">
+    <div class="modal-content" style="max-width:760px;">
+        <div class="flex-between" style="margin-bottom:10px;">
+            <h2>📋 Standard Operation Notes</h2>
+            <button class="btn btn-secondary" onclick="closeModal('templatesModal')">Close</button>
+        </div>
+        <p style="color:#666; font-size:13px; margin-bottom:12px;">Click <strong>Insert</strong> to add a note (with today's date) to the surgical intervention box, then edit the patient-specific details.</p>
+        <div class="grid-2" style="margin-bottom:10px;">
+            <input class="form-control" id="tpl_search" placeholder="Search by operation name or category…" oninput="renderTemplateList()" autocomplete="off">
+            <button class="btn btn-success" style="justify-content:center;" onclick="openTemplateEditor(null)">➕ New Standard Note</button>
+        </div>
+        <div id="tpl_list">Loading…</div>
+    </div>
+</div>
+
+<div id="templateEditModal" class="modal">
+    <div class="modal-content" style="max-width:760px;">
+        <h2 id="tpl_editTitle" style="margin-bottom:15px;">Standard Note</h2>
+        <div class="grid-2">
+            <div class="form-group"><label>Operation name (title)</label><input class="form-control" id="tpl_title" placeholder="e.g. Left inguinal herniotomy"></div>
+            <div class="form-group"><label>Category (optional)</label><input class="form-control" id="tpl_category" list="tplCategoryList" placeholder="e.g. Hernia / Urology / GI"><datalist id="tplCategoryList"></datalist></div>
+        </div>
+        <div class="rte-toolbar">
+            <button type="button" onclick="rteCmd('tpl_body','bold')"><strong>B</strong></button>
+            <button type="button" onclick="rteCmd('tpl_body','italic')"><em>I</em></button>
+            <select onchange="rteFontSize('tpl_body', this.value)">
+                <option value="">Font size</option><option value="2">Small</option><option value="3">Normal</option><option value="5">Large</option><option value="7">Extra large</option>
+            </select>
+        </div>
+        <div id="tpl_body" class="rte-editable" contenteditable="true" style="min-height:220px;"></div>
+        <p style="color:#888; font-size:12px; margin-top:6px;">Tip: put details that change between patients in [square brackets], e.g. [Left/Right], [Assistant], so they're easy to spot and edit.</p>
+        <p id="tpl_editStatus" style="font-size:13px; margin-top:8px;"></p>
+        <div class="btn-group" style="margin-top:12px;">
+            <button class="btn btn-success" onclick="saveTemplate()">💾 Save</button>
+            <button class="btn btn-secondary" onclick="closeModal('templateEditModal')">Cancel</button>
+        </div>
+    </div>
+</div>
+
 <!-- ============ LOADING OVERLAY ============ -->
 <div id="loadingOverlay" class="loading">
     <div class="spinner"></div>
@@ -1101,6 +1147,171 @@ window.addEventListener('message', function(event) {
 });
 
 /* =========================================================================
+   STANDARD OPERATION NOTES — shared template library (op_note_templates).
+   Any approved user can add; the creator or an admin can edit/delete.
+   ========================================================================= */
+let templatesCache = [];
+let templateTargetField = null;   // surgical block field the picker inserts into
+let editingTemplateId = null;
+
+// Keep only simple formatting tags — templates are inserted into the editor
+function sanitizeNoteHtml(html) {
+    const allowed = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'BR', 'P', 'DIV', 'SPAN', 'FONT', 'UL', 'OL', 'LI', 'HR']);
+    const root = document.createElement('div');
+    root.innerHTML = html || '';
+    (function clean(node) {
+        [...node.childNodes].forEach(child => {
+            if (child.nodeType === Node.ELEMENT_NODE) {
+                if (!allowed.has(child.tagName)) {
+                    if (['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED'].includes(child.tagName)) { child.remove(); return; }
+                    clean(child); child.replaceWith(...child.childNodes); return;
+                }
+                [...child.attributes].forEach(a => {
+                    const keep = (child.tagName === 'FONT' && a.name === 'size') ||
+                                 (a.name === 'style' && !/url\(|expression/i.test(a.value)) ||
+                                 (child.tagName === 'DIV' && a.name === 'class');
+                    if (!keep) child.removeAttribute(a.name);
+                });
+                clean(child);
+            } else if (child.nodeType !== Node.TEXT_NODE) {
+                child.remove();
+            }
+        });
+    })(root);
+    return root.innerHTML;
+}
+
+function canEditTemplate(t) {
+    return currentUserIsAdmin || (currentUser && t.created_by === currentUser.email);
+}
+
+async function loadTemplates() {
+    const { data, error } = await supabaseClient.from('op_note_templates').select('*').order('title');
+    if (error) { document.getElementById('tpl_list').innerHTML = '<p style="color:#c62828;">Could not load standard notes: ' + escapeHtml(error.message) + '</p>'; return false; }
+    templatesCache = data || [];
+    const cats = [...new Set(templatesCache.map(t => t.category).filter(Boolean))].sort();
+    document.getElementById('tplCategoryList').innerHTML = cats.map(c => `<option value="${escapeHtml(c)}">`).join('');
+    return true;
+}
+
+async function openTemplatePicker(fieldId) {
+    templateTargetField = fieldId;
+    document.getElementById('tpl_search').value = '';
+    document.getElementById('tpl_list').innerHTML = 'Loading…';
+    openModal('templatesModal');
+    if (await loadTemplates()) renderTemplateList();
+    document.getElementById('tpl_search').focus();
+}
+
+function renderTemplateList() {
+    const q = document.getElementById('tpl_search').value.trim().toLowerCase();
+    const words = q.split(/\s+/).filter(Boolean);
+    const list = templatesCache.filter(t => {
+        const hay = ((t.title || '') + ' ' + (t.category || '')).toLowerCase();
+        return words.every(w => hay.includes(w));
+    });
+    const el = document.getElementById('tpl_list');
+    if (templatesCache.length === 0) {
+        el.innerHTML = '<p style="color:#999;">No standard notes yet. Click <strong>➕ New Standard Note</strong>, or write a note in a surgical intervention box and click <strong>💾 Save as Standard</strong>.</p>';
+        return;
+    }
+    if (list.length === 0) { el.innerHTML = '<p style="color:#999;">No standard note matches your search.</p>'; return; }
+    el.innerHTML = list.map(t => {
+        const i = templatesCache.indexOf(t);
+        const preview = stripHtml(sanitizeNoteHtml(t.body_html)).slice(0, 220);
+        return `
+        <div class="tpl-item">
+            <h4>${escapeHtml(t.title)}</h4>
+            <div class="tpl-meta">${t.category ? escapeHtml(t.category) + ' · ' : ''}by ${escapeHtml(t.created_by)}${t.updated_by ? ' · last edited by ' + escapeHtml(t.updated_by) : ''}</div>
+            <div class="tpl-preview">${escapeHtml(preview)}${preview.length >= 220 ? '…' : ''}</div>
+            <div class="btn-group">
+                ${templateTargetField ? `<button class="btn btn-success" onclick="insertTemplate(${i})">⬇ Insert</button>` : ''}
+                ${canEditTemplate(t) ? `<button class="btn btn-secondary" onclick="openTemplateEditor(${i})">✏️ Edit</button>
+                <button class="btn btn-danger" onclick="deleteTemplate(${i})">🗑️ Delete</button>` : ''}
+            </div>
+        </div>`;
+    }).join('');
+}
+
+function insertTemplate(index) {
+    const t = templatesCache[index];
+    const field = templateTargetField && document.getElementById(templateTargetField);
+    if (!t || !field) return;
+    const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' });
+    const entryHtml = '<p><strong>' + dateStr + '</strong></p>' + sanitizeNoteHtml(t.body_html);
+    field.innerHTML = field.innerHTML.trim() ? field.innerHTML + entryHtml : entryHtml;
+    closeModal('templatesModal');
+    field.focus();
+}
+
+function openTemplateEditor(index) {
+    const t = index === null ? null : templatesCache[index];
+    editingTemplateId = t ? t.id : null;
+    document.getElementById('tpl_editTitle').textContent = t ? 'Edit Standard Note' : 'New Standard Note';
+    document.getElementById('tpl_title').value = t ? t.title : '';
+    document.getElementById('tpl_category').value = t ? (t.category || '') : '';
+    document.getElementById('tpl_body').innerHTML = t ? sanitizeNoteHtml(t.body_html) : '';
+    document.getElementById('tpl_editStatus').textContent = '';
+    openModal('templateEditModal');
+}
+
+// Save the text of a surgical intervention box as a new standard note
+function saveBlockAsTemplate(fieldId) {
+    const field = document.getElementById(fieldId);
+    if (!field || !stripHtml(field.innerHTML).trim()) { alert('Write or paste the operation note in this box first, then click "Save as Standard".'); return; }
+    editingTemplateId = null;
+    document.getElementById('tpl_editTitle').textContent = 'Save as Standard Note';
+    document.getElementById('tpl_title').value = '';
+    document.getElementById('tpl_category').value = '';
+    // Drop a leading date line (added by Insert Date / Find Op Note) — it is added again on insert
+    const tmp = document.createElement('div');
+    tmp.innerHTML = sanitizeNoteHtml(field.innerHTML);
+    const first = tmp.firstElementChild;
+    if (first && /^\s*\d{1,2} [A-Za-z]+ \d{4}\s*$/.test(first.textContent)) first.remove();
+    document.getElementById('tpl_body').innerHTML = tmp.innerHTML;
+    document.getElementById('tpl_editStatus').textContent = 'Remove any patient-specific details (names, sides, findings) before saving.';
+    document.getElementById('tpl_editStatus').style.color = '#e65100';
+    loadTemplates();
+    openModal('templateEditModal');
+    document.getElementById('tpl_title').focus();
+}
+
+async function saveTemplate() {
+    const status = document.getElementById('tpl_editStatus');
+    const title = document.getElementById('tpl_title').value.trim();
+    const category = document.getElementById('tpl_category').value.trim();
+    const body = sanitizeNoteHtml(document.getElementById('tpl_body').innerHTML).trim();
+    status.style.color = '#c62828';
+    if (!title) { status.textContent = 'Please enter the operation name.'; return; }
+    if (!stripHtml(body).trim()) { status.textContent = 'The note is empty.'; return; }
+    const dupe = templatesCache.find(t => t.title.toLowerCase() === title.toLowerCase() && t.id !== editingTemplateId);
+    if (dupe && !confirm(`A standard note called "${dupe.title}" already exists. Save another with the same name?`)) return;
+
+    let error;
+    if (editingTemplateId) {
+        ({ error } = await supabaseClient.from('op_note_templates').update({
+            title, category: category || null, body_html: body, updated_by: currentUser.email, updated_at: new Date().toISOString()
+        }).eq('id', editingTemplateId));
+    } else {
+        ({ error } = await supabaseClient.from('op_note_templates').insert({
+            title, category: category || null, body_html: body, created_by: currentUser.email
+        }));
+    }
+    if (error) { status.textContent = 'Could not save: ' + error.message; return; }
+    closeModal('templateEditModal');
+    if (document.getElementById('templatesModal').classList.contains('active')) { await loadTemplates(); renderTemplateList(); }
+    else alert('✅ "' + title + '" saved to Standard Notes.');
+}
+
+async function deleteTemplate(index) {
+    const t = templatesCache[index];
+    if (!t || !confirm(`Delete the standard note "${t.title}"?\n\nNotes already inserted into patient records are not affected.`)) return;
+    const { error } = await supabaseClient.from('op_note_templates').delete().eq('id', t.id);
+    if (error) { alert('Could not delete: ' + error.message); return; }
+    await loadTemplates(); renderTemplateList();
+}
+
+/* =========================================================================
    SURGICAL INTERVENTION — multiple independent blocks per encounter, each
    with its own toolbar (bold/italic/font size, Find Op Note, Insert Date)
    and its own contenteditable field. Blocks are combined into one HTML
@@ -1124,6 +1335,8 @@ function renderSurgicalBlock(prefix, index) {
                     <option value="5">Large</option>
                     <option value="7">Extra large</option>
                 </select>
+                <button type="button" onclick="openTemplatePicker('${fieldId}')" style="background:#6a1b9a; color:white; border:none;">📋 Standard Notes</button>
+                <button type="button" onclick="saveBlockAsTemplate('${fieldId}')" style="background:#fff; color:#6a1b9a; border:1px solid #6a1b9a;">💾 Save as Standard</button>
                 <button type="button" onclick="openOpNoteFinder('${fieldId}')" style="background:#1976d2; color:white; border:none;">🔍 Find Op Note</button>
                 <button type="button" onclick="insertDateStamp('${fieldId}', true)" style="background:#43a047; color:white; border:none;">📅 Insert Date</button>
                 <button type="button" onclick="removeSurgicalBlock('${prefix}',${index})" style="margin-left:auto; background:#e53935; color:white; border:none;">✕ Remove</button>
